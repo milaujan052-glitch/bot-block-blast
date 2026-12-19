@@ -1,17 +1,27 @@
 # BlocPilot
 
-Assistant stratégique local pour le jeu de la capture `image.png`. Il ne clique jamais dans le jeu. Il analyse des images, explique un plan et te laisse jouer.
+BlocPilot analyse la grille et les pièces de ton jeu. Le mode conseil est actif au démarrage. Sur Windows x64, tu peux aussi activer le jeu automatique en direct.
 
 ## Application Windows 10 et 11 x64
 
 1. Extrais le ZIP entièrement. Dans l’archive portable, double-clique sur **BlocPilot.exe**. Dans le ZIP du dépôt GitHub, double-clique sur **Lancer BlocPilot.cmd**. Le lanceur du dépôt télécharge Electron 42.11.18 depuis GitHub la première fois, vérifie son empreinte SHA-256 puis le conserve dans ton dossier local d’applications.
 2. La fenêtre affiche d’abord un exemple. Clique sur **Choisir la fenêtre du jeu**, sélectionne le jeu et vérifie que le voyant **Direct** apparaît. Garde le plateau et les pièces visibles dans cette fenêtre. Si tu joues dans un navigateur, laisse l’onglet du jeu actif dans la fenêtre choisie.
-3. La pièce à prendre est encadrée en jaune. Pose-la toi-même sur les cases vertes marquées d’un point. La colonne de gauche indique aussi la ligne L et la colonne C, comptées à partir de 1 en haut à gauche. Chaque pièce garde exactement l’orientation affichée dans le bac.
+3. La pièce à prendre est encadrée en jaune. En mode conseil, pose-la toi-même sur les cases vertes marquées d’un point. La colonne de gauche indique aussi la ligne L et la colonne C, comptées à partir de 1 en haut à gauche. Chaque pièce garde exactement l’orientation affichée dans le bac.
 4. Le conseil se met à jour dès que la nouvelle position est stable. Si la lecture semble incorrecte, attends la fin de l’animation. Clique sur **Confirmer la position** seulement si la capture correspond au jeu. **Arrêter** coupe la capture et le calcul. **Reprendre** permet de choisir à nouveau la fenêtre en mode direct.
+
+### Jeu automatique
+
+Choisis la fenêtre du jeu et place BlocPilot à côté de la grille. Garde le plateau et les pièces visibles. Quand le panneau propose un coup, coche **Jeu automatique**. Le jeu passe au premier plan. Après deux secondes, BlocPilot utilise la souris pour saisir une pièce, la glisser et la déposer. Laisse la souris libre pendant la partie.
+
+**F8** arrête le jeu automatique, la capture et le calcul, même lorsque le jeu est actif. Le bouton **Arrêter** fait de même. Un arrêt pendant un glissement relâche le bouton de la souris à sa position actuelle. Pour revenir au conseil seul, décoche **Jeu automatique**. Après une pause, sélectionne à nouveau le jeu pour reprendre.
+
+Le bot compare la position visible à celle du calcul juste avant le clic. Il prend une case pleine de la forme et estime la hauteur au-dessus du curseur à 3,4 cases d’après la vidéo fournie. Il vérifie visuellement l’alignement et corrige le mouvement si nécessaire. Si l’alignement reste incertain, il tente un retour au bac. Après chaque pose, trois lectures consécutives doivent confirmer la grille et les pièces attendues. À la fin du tirage, il attend trois nouvelles pièces. Une perte de focus, un trajet masqué ou une pose non confirmée dans les cinq secondes interrompt le jeu automatique.
+
+La fenêtre choisie doit accepter la souris et les glissements Windows. Une recopie de téléphone en lecture seule permet le conseil. Une variante graphique ou une animation peut entraîner une erreur de placement. La saisie automatique est réservée au direct sous Windows x64. Les exemples et les images importées servent à l’analyse.
 
 La case **Toujours au premier plan** maintient le panneau visible pendant que tu joues. **Mémoriser ce tirage** ajoute un tirage complet à l’historique local de cette application. Confirme seulement des tirages réels. L’historique de la version navigateur est indépendant. La version navigateur ci-dessous permet aussi de corriger les cases manuellement et de comparer les variantes.
 
-Pour reconstruire le ZIP portable, utilise Python 3.11 ou supérieur et la commande `python3 desktop/package_windows.py`. Le test de bureau utilise Playwright et une session graphique. Définis la variable ELECTRON avec le chemin de l’exécutable Electron puis lance `node tests/desktop.cjs`.
+Pour reconstruire le ZIP portable, utilise Python 3.11 ou supérieur et la commande `python3 desktop/package_windows.py`. La version Windows embarque le module natif Koffi 3.5.1 sous licence MIT pour les appels à Windows. Les détails figurent dans `desktop/vendor`. Le test de bureau utilise Playwright et une session graphique. Définis la variable ELECTRON avec le chemin de l’exécutable Electron puis lance `node tests/desktop.cjs`.
 
 ## Version navigateur
 
@@ -60,8 +70,10 @@ Avant 12 tirages comparables, huit scénarios fixes éprouvent les plans. Ensuit
 ```sh
 python3 build.py
 node tests/run.cjs
+node --test tests/automatic.cjs
+node tests/video.cjs
 node tests/ui.cjs
 node tests/stream.cjs
 ```
 
-Les tests comparent le simulateur à un modèle matriciel indépendant, examinent des parties simulées et vérifient la capture à cinq échelles. Les tests navigateur servent le fichier localement. Un flux vidéo de test remplace le sélecteur de fenêtre du système.
+Le test vidéo utilise FFmpeg pour vérifier les six glissements de `video block blast.mp4` et leurs plateaux résultants. Les tests comparent le simulateur à un modèle matriciel indépendant, examinent des parties simulées et vérifient la capture à cinq échelles. Les tests navigateur servent le fichier localement. Un flux vidéo de test remplace le sélecteur de fenêtre du système.

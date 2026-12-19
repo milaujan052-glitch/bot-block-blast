@@ -1,0 +1,116 @@
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const {test} = require('node:test')
+const {createDrag, geometry, locateHeld} = require('../desktop/drag.cjs')
+const createAutomation = require('../desktop/automation.js')
+const Vision = require('../src/vision.js')
+const Rules = require('../src/rules.js')
+
+const image = {
+  width:747, height:1238,
+  data:execFileSync('python3', ['-c', `from PIL import Image
+import sys
+a = Image.open("image.png").convert("RGBA")
+a.paste((21,58,161,255),(346,620,404,678))
+sys.stdout.buffer.write(a.tobytes())`], {maxBuffer:4000000})
+}
+const frame = Vision.read(image)
+const move = {i:0, s:'111/001', x:6, y:4}
+const placement = Rules.placements(9, move.s).find(p => p.x===6 && p.y===4)
+move.b = Rules.play(frame.b, placement).b
+const shape = geometry(frame, move)
+
+function fixture(lift) {
+  const events = []
+  const rect = {left:-840,top:15,width:image.width,height:image.height}
+  let point, pressed = false
+  return {
+    events, rect:()=>rect, active:()=>true, contains:()=>true, held:()=>pressed,
+    position:()=>point,
+    move(p) {point=p},
+    button(down) {
+      events.push({down, x:point.x-rect.left, y:point.y-rect.top})
+      pressed = down
+    },
+    snapshot() {
+      if (!pressed || lift === null) return image
+      const data = Buffer.from(image.data)
+      const centerX = point.x-rect.left
+      const centerY = point.y-rect.top-lift
+      for (const [x,y] of [[-1,-.5],[0,-.5],[1,-.5],[1,.5]]) {
+        const left = Math.round(centerX+x*59-28)
+        const top = Math.round(centerY+y*59-28)
+        for(let row=top;row<top+56;row++) {
+          const start=(row*image.width+left)*4
+          data.fill(Buffer.from([124,255,222,255]),start,start+56*4)
+        }
+      }
+      return {...image,data}
+    }
+  }
+}
+
+test('Prise sur une case pleine et correction du décalage visuel', async () => {
+  const driver = fixture(91)
+  await createDrag(driver).play(frame,move)
+  assert.equal(driver.events.length,2)
+  const [start,end] = driver.events
+  assert.ok(start.down && !end.down)
+  assert.ok(Math.abs(start.x-215)<3 && Math.abs(start.y-1087)<3)
+  assert.ok(Math.abs(end.x-shape.center.x)<10)
+  assert.ok(Math.abs(end.y-91-shape.center.y)<10)
+  assert.equal(locateHeld(image,image,shape),null)
+})
+
+test('Retour au bac si la pièce disparaît', async () => {
+  const driver = fixture(null)
+  await assert.rejects(createDrag(driver).play(frame,move), /Alignement/)
+  assert.deepEqual(driver.events,[{...shape.grab,down:true},{...shape.grab,down:false}])
+})
+
+test('Fenêtre masquée, position différente, coup illégal et arrêt en vol', async () => {
+  const driver = fixture(0)
+  const drag = createDrag(driver)
+  driver.active=()=>false
+  await assert.rejects(drag.play(frame,move), /inactive/)
+  driver.active=()=>true
+  await assert.rejects(drag.play({...frame,b:move.b},move),/changé/)
+  await assert.rejects(drag.play(frame,{...move,x:1}),/indisponible/)
+  await assert.rejects(drag.play(frame,{...move,s:'1/1/1'}),/incertaine/)
+  assert.equal(driver.events.length,0)
+  const button = driver.button
+  driver.button = down => {
+    button(down)
+    if (down) setImmediate(drag.stop)
+  }
+  await assert.rejects(drag.play(frame,move),/Arrêt/)
+  assert.deepEqual(driver.events.map(e=>e.down),[true,false])
+})
+
+test('Un seul geste puis trois lectures conformes ou arrêt par délai', async () => {
+  let timer, calls=0, disabled=0
+  const clock={setTimeout(fn){timer=fn},clearTimeout(){timer=null}}
+  const api={enable:async()=>null,disable(){disabled++},play:async()=>{calls++;return null}}
+  const auto=createAutomation(api,()=>{},clock)
+  await auto.play(frame,move)
+  assert.equal(calls,0)
+  await auto.enable()
+  timer()
+  await Promise.all([auto.play(frame,move),auto.play(frame,move)])
+  assert.equal(calls,1)
+  const next={b:move.b,hand:[null,'1111','11111'],doubts:[]}
+  assert.ok(auto.consume(frame))
+  assert.ok(auto.consume(next))
+  assert.ok(auto.consume({...next,hand:frame.hand}))
+  assert.ok(auto.consume(next))
+  assert.ok(auto.consume(next))
+  assert.equal(auto.consume(next),false)
+  const second = {i:2,s:'11111',x:3,y:5,b:[]}
+  await auto.play(next,second)
+  assert.equal(calls,2)
+  timer()
+  await auto.play(next,second)
+  assert.equal(calls,2)
+  assert.equal(disabled,1)
+  assert.equal(auto.active(),false)
+})

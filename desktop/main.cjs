@@ -1,4 +1,4 @@
-const {app, BrowserWindow, desktopCapturer, ipcMain} = require('electron')
+const {app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain} = require('electron')
 const path = require('node:path')
 const {pathToFileURL} = require('node:url')
 
@@ -9,7 +9,7 @@ app.setName('BlocPilot')
 app.whenReady().then(() => {
   const panel = new BrowserWindow({
     title: 'BlocPilot',
-    width: 575, height: 502, minWidth: 504, minHeight: 470,
+    width: 575, height: 570, minWidth: 504, minHeight: 544,
     useContentSize: true, alwaysOnTop: true, autoHideMenuBar: true,
     backgroundColor: '#10151f',
     webPreferences: {
@@ -40,7 +40,53 @@ app.whenReady().then(() => {
   // Only expose window titles to the chooser. A selection grants one video request.
   let choices = new Map()
   let selected = null
+  let liveSource = null
+  let player = null
+  function disable() {
+    if (!player) return
+    const active = player
+    player = null
+    globalShortcut.unregister('F8')
+    active.stop()
+  }
+  handle('disable', disable)
+  handle('enable', () => {
+    disable()
+    if (process.platform !== 'win32' || !liveSource) return 'Choisis une fenêtre Windows.'
+    try {
+      const driver = require('./windows.cjs').target(liveSource)
+      player = require('./drag.cjs').createDrag(driver)
+      if (!globalShortcut.register('F8', () => {
+        disable()
+        if (!contents.isDestroyed()) contents.send('emergency')
+      })) {
+        disable()
+        return 'F8 indisponible. Libère ce raccourci.'
+      }
+      driver.activate()
+      return null
+    } catch (error) {
+      disable()
+      return error.message
+    }
+  })
+  handle('play', async ({position, move}) => {
+    const active = player
+    if (!active) return 'Jeu automatique arrêté.'
+    try {
+      await active.play(position, move)
+      return null
+    } catch (error) {
+      if (active === player) disable()
+      return error.message
+    }
+  })
+  panel.on('close', disable)
+  contents.on('render-process-gone', disable)
+  contents.on('did-start-navigation', disable)
   handle('windows', async () => {
+    disable()
+    liveSource = null
     const sources = await desktopCapturer.getSources({
       types: ['window'], thumbnailSize: {width: 0, height: 0}
     })
@@ -60,6 +106,7 @@ app.whenReady().then(() => {
       respond({})
       return
     }
+    liveSource = source.id
     respond({video: source})
   })
   panel.loadFile(entry)

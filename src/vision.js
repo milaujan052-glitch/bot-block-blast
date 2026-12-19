@@ -1,6 +1,6 @@
 // Profile for the navy board and blue tray in image.png. All distances scale
 // with the detected frame, never with the position of the game on the screen.
-const Vision=(()=>{
+const Vision=((Rules)=>{
   function locate({data:d,width:w,height:h}){
     const navy=i=>d[i]<19&&d[i+1]<50&&Math.abs(d[i+2]-122)<19&&d[i+3]>200
     let best
@@ -65,7 +65,7 @@ const Vision=(()=>{
   }
   function pieces({data:d,width:w,height:h},g){
     const {l,top,size}=g,pitch=size*.0401
-    const bg=i=>d[i]>=31&&d[i]<91&&d[i+1]>=42&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
+    const bg=i=>d[i]>=24&&d[i]<91&&d[i+1]>=30&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
     let begin=0,end=0
     for(let y=Math.floor(top+size*1.04);y<Math.min(h,top+size*1.85);y++){
       const blue=[.355,.645].every(u=>bg(4*(y*w+Math.floor(l+size*u))))
@@ -76,8 +76,9 @@ const Vision=(()=>{
     if(end-begin<size*.18||end-begin>size*.26||end>=h-1)
       throw Error('Zone des pièces introuvable. Inclure le bas du jeu.')
     const cy=(begin+end)/2,doubts=[]
-    const hand=[.215,.5,.785].map((u,id)=>{
-      const cx=l+size*u, label='pièce '+(id+1)
+    const slots=[.215,.5,.785].map(u=>({x:l+size*u,y:cy,pitch}))
+    const hand=slots.map(({x:cx},id)=>{
+      const label='pièce '+(id+1)
       let left=w,right=0,up=h,down=0,total=0
       for(let y=Math.ceil(cy-2.55*pitch);y<=cy+2.55*pitch;y++)
         for(let x=Math.ceil(cx-2.65*pitch);x<=cx+2.65*pitch;x++){
@@ -113,12 +114,14 @@ const Vision=(()=>{
         return s
       }catch{doubts.push(label);return null}
     })
-    return {hand,doubts:[...new Set(doubts)],end}
+    return {hand,slots,doubts:[...new Set(doubts)],end}
   }
   function read(img){
     const g=locate(img),a=board(img,g),t=pieces(img,g)
     if(!t.hand.some(Boolean))throw Error('Aucune pièce lisible. Attente du tirage.')
-    return {b:a.b,hand:t.hand,doubts:[...a.doubts,...t.doubts],g,end:t.end}
+    return {b:a.b,hand:t.hand,slots:t.slots,doubts:[...a.doubts,...t.doubts],g,end:t.end}
   }
   return {read,locate,board,pieces}
-})()
+})(typeof Rules !== 'undefined' ? Rules : require('./rules.js'))
+
+if (typeof module !== 'undefined') module.exports = Vision

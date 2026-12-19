@@ -18,6 +18,21 @@ let stableKey = ''
 let repeats = 0
 let imported = null
 let generation = 0
+const automation = createAutomation(desktop, (active, message) => {
+  el('auto').checked = active
+  el('autoState').textContent = message
+})
+el('automatic').hidden = !desktop.windowsInput
+el('auto').onchange = () => {
+  if (el('auto').checked) automation.enable()
+  else automation.off('Mode conseil')
+}
+desktop.onEmergency(() => stop('Arrêt d’urgence par F8.'))
+
+function resetAutomatic() {
+  automation.off()
+  el('auto').disabled = true
+}
 
 function drawBlocks(ctx, shape, left, top, size) {
   shape.split('/').forEach((row, y) => {
@@ -83,6 +98,7 @@ function clearAdvice(title, detail = '') {
   worker = null
   move = null
   el('piece').hidden = true
+  el('auto').disabled = !automation.active()
   el('confirm').hidden = true
   el('remember').hidden = true
   el('status').textContent = paused ? 'Arrêté' : 'Analyse'
@@ -94,6 +110,7 @@ function clearAdvice(title, detail = '') {
 function suggest(result) {
   const plan = result.plans[0]
   if (!plan) {
+    if (automation.active()) automation.off('Aucun coup complet. Mode conseil.')
     el('status').textContent = 'Résultat'
     el('move').textContent = result.partial ? 'Calcul limité' : 'Tirage bloqué'
     el('detail').textContent = result.partial
@@ -102,6 +119,7 @@ function suggest(result) {
     return
   }
   move = plan.path[0]
+  el('auto').disabled = source !== 'Direct' || previous.doubts.length > 0
   const shape = Rules.shape(move.s)
   const span = (start, length) => length === 1 ? start + 1 : (start+1)+' à '+(start+length)
   el('status').textContent = 'Pièce '+(move.i+1)+' · '+['gauche','milieu','droite'][move.i]
@@ -132,12 +150,18 @@ function analyze(frame) {
     suggest(event.data)
   }
   job.onerror = () => {
-    if (worker === job) clearAdvice('Calcul interrompu', 'Relance l’analyse.')
+    if (worker !== job) return
+    resetAutomatic()
+    clearAdvice('Calcul interrompu', 'Relance l’analyse.')
   }
   job.postMessage({b:frame.b, hand:frame.hand, history:historyList})
 }
 
 function accept(frame) {
+  if (automation.consume(frame)) {
+    stableKey = ''
+    return
+  }
   lastFrame = frame
   const key = JSON.stringify([frame.b, frame.hand, frame.doubts])
   const threshold = source === 'Direct' ? 3 : 1
@@ -147,9 +171,13 @@ function accept(frame) {
     clearAdvice('Lecture en cours…')
   }
   paint(frame)
-  if (++repeats !== threshold) return
+  if (++repeats !== threshold) {
+    if (move && repeats > threshold && source === 'Direct') automation.play(frame, move)
+    return
+  }
   const consistent = Rules.consistent(previous, frame)
   if (frame.doubts.length || !consistent) {
+    if (automation.active()) automation.off('Lecture incertaine. Mode conseil.')
     const reason = frame.doubts.length ? 'Lecture incertaine · '+frame.doubts.join(', ') : 'Plusieurs changements détectés. Vérifie la capture.'
     clearAdvice('À vérifier', reason)
     el('confirm').hidden = false
@@ -159,6 +187,11 @@ function accept(frame) {
 }
 
 function failure(text) {
+  if (automation.consume(null)) {
+    stableKey = ''
+    return
+  }
+  if (automation.active()) automation.off('Capture interrompue.')
   stableKey = ''
   lastFrame = null
   clearAdvice('En attente', text)
@@ -174,6 +207,7 @@ function setMode() {
 
 function stop(reason) {
   generation++
+  resetAutomatic()
   Capture.stop()
   paused = true
   setMode()
@@ -185,6 +219,7 @@ function stop(reason) {
 
 function start(mode) {
   generation++
+  resetAutomatic()
   Capture.stop()
   source = mode
   previous = lastFrame = null
@@ -263,7 +298,10 @@ el('stop').onclick = () => {
   else start(source)
 }
 el('sample').onclick = () => start('Exemple')
-el('image').onclick = () => el('file').click()
+el('image').onclick = () => {
+  automation.off()
+  el('file').click()
+}
 el('file').onchange = event => {
   const file = event.target.files[0]
   if (!file) return

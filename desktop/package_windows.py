@@ -28,7 +28,9 @@ def build(archive, output):
         scripts = ['rules', 'model', 'strategy', 'worker', 'vision', 'capture']
         files = ['image.png'] + [f'src/{name}.js' for name in scripts]
         files += ['desktop/' + name for name in [
-            'main.cjs', 'preload.cjs', 'panel.html', 'panel.js', 'panel.css', 'search.js'
+            'main.cjs', 'preload.cjs', 'panel.html', 'panel.js', 'panel.css', 'search.js',
+            'automation.js', 'drag.cjs', 'windows.cjs', 'vendor/koffi.node',
+            'vendor/KOFFI-LICENSE.txt', 'vendor/README.md'
         ]]
         for name in files:
             target.write(ROOT / name, 'BlocPilot/resources/app/' + name)

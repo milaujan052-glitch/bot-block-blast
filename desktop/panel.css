@@ -41,3 +41,10 @@ dialog::backdrop { background:#040812bd }
 
 #remember { padding:4px 0; font-size:12px; color:var(--mint); background:none; border:none }
 #remember:disabled { color:#b9c9df; cursor:default }
+
+#automatic { border-radius:9px; padding:8px; background:#101824 }
+#automatic label { font-size:13px; font-weight:600 }
+#automatic:has(:checked) { background:#173832; color:var(--mint) }
+#autoState { font-size:11px; line-height:1.35; margin:4px 0 0 }
+#auto:disabled { cursor:default }
+aside { gap:9px }

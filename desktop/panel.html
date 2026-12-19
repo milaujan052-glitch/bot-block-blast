@@ -11,6 +11,10 @@
     <header><span class="logo"><i></i><i></i><i></i><i></i></span>BlocPilot</header>
     <label><input id="pin" type="checkbox" checked>Toujours au premier plan</label>
     <button id="choose">Choisir la fenêtre du jeu</button>
+    <div id="automatic" hidden>
+      <label><input id="auto" type="checkbox" disabled>Jeu automatique</label>
+      <p id="autoState" role="status">Disponible en direct · F8 pour arrêter</p>
+    </div>
     <div id="advice" aria-live="polite">
       <small id="status">Exemple</small>
       <canvas hidden id="piece" width="210" height="120"></canvas>
@@ -39,6 +43,7 @@
   <script src="../src/rules.js"></script>
   <script src="../src/vision.js"></script>
   <script src="../src/capture.js"></script>
+  <script src="automation.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

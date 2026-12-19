@@ -1,0 +1,185 @@
+const {setTimeout: delay} = require('node:timers/promises')
+const Rules = require('../src/rules.js')
+const Vision = require('../src/vision.js')
+
+function samePosition(a, b) {
+  return JSON.stringify([a.b, a.hand]) === JSON.stringify([b.b, b.hand])
+}
+
+function geometry(frame, move) {
+  const {g, hand, slots, b} = frame
+  const {i, s, x, y} = move
+  if (frame.doubts.length || !Number.isInteger(i) || !s || s !== hand[i])
+    throw Error('Pièce incertaine.')
+  const placement = Rules.placements(g.n, s).find(p => p.x === x && p.y === y)
+  if (!placement || !Rules.fits(b, placement)) throw Error('Place indisponible.')
+  const piece = Rules.shape(s)
+  const cells = []
+  for (let row=0; row<piece.h; row++) {
+    for (let col=0; col<piece.w; col++) {
+      if (!(piece.rows[row] & (1<<col))) continue
+      cells.push({x:col+.5-piece.w/2, y:row+.5-piece.h/2})
+    }
+  }
+  // The bounding-box centre can be a hole. Grab the nearest filled block.
+  const norm = a => a.x*a.x + a.y*a.y
+  cells.sort((a,b) => norm(a)-norm(b))
+  const slot = slots[i]
+  const grab = {
+    x: Math.floor(slot.x + cells[0].x*slot.pitch),
+    y: Math.floor(slot.y + cells[0].y*slot.pitch)
+  }
+  const center = {x:g.x+(x+piece.w/2)*g.step, y:g.y+(y+piece.h/2)*g.step}
+  return {grab, center, cells, step:g.step}
+}
+
+// Find the held piece relative to the intended centre. Only count pixels that
+// changed since pickup, so existing pieces of the same colour don't attract it.
+function locateHeld(before, after, shape) {
+  const {grab, center, cells, step} = shape
+  const {width, height} = before
+  const source = (grab.y*width+grab.x)*4
+  function match(x,y) {
+    const ix = Math.floor(x), iy = Math.floor(y)
+    if (ix<0 || iy<0 || ix>=width || iy>=height) return 0
+    const px = (iy*width+ix)*4
+    let change=0, distance=0
+    for (let c=0; c<3; c++) {
+      change += Math.abs(after.data[px+c]-before.data[px+c])
+      distance += Math.abs(after.data[px+c]-before.data[source+c])
+    }
+    return change > 65 ? Math.max(0, 1-distance/320) : 0
+  }
+  // The game shrinks the tiles when the preview snaps to the board.
+  // Match their inner faces and use the outer edges to refine the centre.
+  const inner = [-.21, 0, .21]
+  const outer = [-.37, .37]
+  let best = null
+  for (let dy=-36; dy<=36; dy++) {
+    for (let dx=-18; dx<=18; dx++) {
+      const offset = {x:dx*step/8, y:dy*step/8}
+      let total = 0, visible = 0
+      for (const cell of cells) {
+        const x = center.x + cell.x*step + offset.x
+        const y = center.y + cell.y*step + offset.y
+        let hit = 0
+        for (const a of inner) for (const b of inner)
+          hit += match(x+a*step, y+b*step)
+        let edge = 0
+        for (const d of outer)
+          edge += match(x+d*step,y) + match(x,y+d*step)
+        total += (hit + edge*.25)/10
+        if (hit>2.7) visible++
+      }
+      const score = total/cells.length - .001*Math.hypot(dx,dy)
+      if (visible >= Math.ceil(.6*cells.length) && score>.38 && (!best || score>best.score))
+        best = {...offset, score, visible}
+    }
+  }
+  if (best) best.aligned = best.visible === cells.length &&
+    Math.max(Math.abs(best.x),Math.abs(best.y)) <= step*.25
+  return best
+}
+
+function createDrag(driver) {
+  let stopped = false, down = false, busy = false
+  function release() {
+    if (down) {
+      driver.button(false)
+      down = false
+    }
+  }
+  function stop() {
+    stopped = true
+    release()
+  }
+
+  async function play(position, move) {
+    if (stopped || busy) throw Error('Commande indisponible.')
+    busy = true
+    try {
+      const rect = driver.rect()
+      const screenPoint = p => ({x:rect.left+Math.round(p.x), y:rect.top+Math.round(p.y)})
+      let point
+      function check() {
+        if (stopped) throw Error('Arrêt demandé.')
+        if (!driver.active() || JSON.stringify(driver.rect()) !== JSON.stringify(rect))
+          throw Error('Fenêtre déplacée ou inactive.')
+        if (point) {
+          const pos = driver.position()
+          if (Math.hypot(point.x-pos.x, point.y-pos.y)>3)
+            throw Error('Souris reprise en main.')
+          if (!driver.contains(point)) throw Error('Fenêtre recouverte.')
+        }
+      }
+      function go(destination) {
+        check()
+        if (!driver.contains(destination)) throw Error('Trajet masqué. Dégage le jeu.')
+        driver.move(destination)
+        point = destination
+      }
+      async function glide(to, steps) {
+        const start = point
+        for (let i=1; i<=steps; i++) {
+          const f=i/steps
+          go({x:Math.round(start.x+(to.x-start.x)*f), y:Math.round(start.y+(to.y-start.y)*f)})
+          await delay(16)
+        }
+        check()
+      }
+
+      check()
+      if (driver.held()) throw Error('Relâche le bouton de la souris.')
+      const before = driver.snapshot(rect)
+      const frame = Vision.read(before)
+      if (!samePosition(frame, position)) throw Error('Le plateau a changé.')
+      const shape = geometry(frame, move)
+      const start = screenPoint(shape.grab)
+      // In the recorded game the cursor is about 200 px below the piece
+      // at a 59 px pitch. Scale this initial estimate, then use visual feedback.
+      const goal = screenPoint({x:shape.center.x, y:shape.center.y + 3.4*shape.step})
+      for (let n=0; n<=22; n++) {
+        const sample = {x:Math.round(start.x+(goal.x-start.x)*n/22),
+                        y:Math.round(start.y+(goal.y-start.y)*n/22)}
+        if (!driver.contains(sample)) throw Error('Trajet masqué. Dégage le jeu.')
+      }
+      go(start)
+      await delay(80)
+      check()
+      if (driver.held()) throw Error('Souris déjà utilisée.')
+      driver.button(true)
+      down = true
+      await delay(110)
+      await glide(goal, 22)
+      // Some games lift the piece above the cursor or enlarge it on pickup.
+      for (let attempt=0; attempt<4; attempt++) {
+        await delay(160)
+        check()
+        const held = locateHeld(before, driver.snapshot(rect), shape)
+        if (!held) break
+        // Centre more precisely if the preview sits on the edge of a valid snap.
+        const nearCenter = Math.max(Math.abs(held.x),Math.abs(held.y)) < shape.step*.2
+        if (held.aligned && (nearCenter || attempt >= 2)) {
+          check()
+          release()
+          // Keep the game cursor clear of the board and tray during recognition.
+          await delay(110)
+          check()
+          const park = screenPoint({x:frame.g.l+frame.g.size*.45, y:frame.g.top-0.75*shape.step})
+          if (driver.contains(park) && !driver.held()) go(park)
+          return
+        }
+        const next = {x:Math.round(point.x-held.x), y:Math.round(point.y-held.y)}
+        if (next.y>start.y || !driver.contains(next)) break
+        await glide(next, 7)
+      }
+      await glide(start, 18)
+      throw Error('Alignement incertain. Pièce ramenée au bac.')
+    } finally {
+      busy = false
+      release()
+    }
+  }
+  return {play, stop}
+}
+module.exports = {createDrag, geometry, locateHeld}

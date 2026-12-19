@@ -62,3 +62,5 @@ const Rules = (() => {
   }
   return {shape,placements,play,fits,catalog,count,occupied,consistent}
 })()
+
+if (typeof module !== 'undefined') module.exports = Rules
