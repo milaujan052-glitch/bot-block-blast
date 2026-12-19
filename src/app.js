@@ -186,7 +186,7 @@ function updateStats(){
   const forecasts=pool.filter(h=>typeof h.hit==='boolean')
   const summary=(known.length?'<p>'+known.filter(h=>h.completed).length+' tirages terminés sur '+known.length+' résultats renseignés.</p>':'')+
     (forecasts.length?'<p>La forme la plus fréquente avant chaque tirage est apparue '+forecasts.filter(h=>h.hit).length+' fois sur '+forecasts.length+' prévisions.</p>':'')
-  $('stats').innerHTML=summary+'<p>'+pool.length+' tirage(s) comparable(s). '+(pool.length<12?'Scénarios de test jusqu’à 12 tirages. ':'')+'Fréquence de présence par tirage et intervalle indicatif à 95 %. Le prochain tirage reste inconnu.</p>'+
+  $('stats').innerHTML=summary+'<p>'+pool.length+' tirage(s) comparable(s). '+(pool.length<4?'L’historique sert aux simulations dès 4 tirages comparables. ':'')+'Fréquence de présence par tirage et intervalle indicatif à 95 %. Le prochain tirage reste inconnu.</p>'+
     Model.stats(pool).map(v=>'<div class="row">'+Advice.shape(v.s,9)+'<b>'+Math.round(v.p*100)+' %</b> · '+v.k+' fois <small>('+Math.round(v.low*100)+' à '+Math.round(v.high*100)+' %)</small></div>').join('')
 }
 function persist(refresh=true){

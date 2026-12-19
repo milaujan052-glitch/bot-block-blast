@@ -39,3 +39,22 @@ for(const [start,hover,end,i,s,x,y] of moves){
   assert.deepEqual(Rules.play(before.b,placement).b,after.b)
   console.log(hover/10+' s · '+s+' · alignement et plateau après pose vérifiés')
 }
+
+// A small mirrored window must still yield the same seven stable positions.
+const stills = [...new Set(moves.flatMap(([start,,end])=>[start,end]))]
+for (const w of [400,320,256]) {
+  const h = Math.round(w*height/width)
+  const size = w*h*4
+  const filter = stills.map(t=>'eq(n,'+t+')').join('+')
+  const scaled = execFileSync('ffmpeg',['-v','error','-i','video block blast.mp4',
+    '-vf',"fps=10,select='"+filter+"',scale="+w+":"+h,'-fps_mode','passthrough',
+    '-pix_fmt','rgba','-f','rawvideo','-'], {maxBuffer:size*stills.length})
+  stills.forEach((t,i)=>{
+    const original = Vision.read(image(t))
+    const result = Vision.read({width:w,height:h,data:scaled.subarray(i*size,(i+1)*size)})
+    assert.deepEqual(result.doubts,[])
+    assert.deepEqual(result.b,original.b)
+    assert.deepEqual(result.hand,original.hand)
+  })
+  console.log(w+' px · '+stills.length+' positions identiques')
+}

@@ -21,11 +21,16 @@ let generation = 0
 const automation = createAutomation(desktop, (active, message) => {
   el('auto').checked = active
   el('autoState').textContent = message
-})
+}, globalThis, rememberHand)
 el('automatic').hidden = !desktop.windowsInput
 el('auto').onchange = () => {
-  if (el('auto').checked) automation.enable()
-  else automation.off('Mode conseil')
+  if (el('auto').checked) {
+    el('remember').hidden = true
+    automation.enable()
+  } else {
+    automation.off('Mode conseil')
+    stableKey = ''
+  }
 }
 desktop.onEmergency(() => stop('Arrêt d’urgence par F8.'))
 
@@ -104,6 +109,7 @@ function clearAdvice(title, detail = '') {
   el('status').textContent = paused ? 'Arrêté' : 'Analyse'
   el('move').textContent = title
   el('detail').textContent = detail
+  el('projection').textContent = ''
   if (lastFrame) paint(lastFrame)
 }
 
@@ -130,13 +136,16 @@ function suggest(result) {
   const cleared = [rows && rows+' ligne'+(rows>1?'s':''), cols && cols+' colonne'+(cols>1?'s':'')].filter(Boolean)
   el('detail').textContent = move.lines ? 'Efface '+cleared.join(' et ')+'.' :
     'Pose la forme sur les cases vertes.'
+  if (result.trials) {
+    el('projection').textContent = (result.trials-plan.fail)+'/'+result.trials+' tirages simulés jouables'
+  }
   paint(lastFrame)
 }
 
 function analyze(frame) {
   clearAdvice('Calcul en cours…')
   previous = frame
-  if (source !== 'Exemple' && frame.hand.every(Boolean)) {
+  if (!automation.active() && source !== 'Exemple' && frame.hand.every(Boolean)) {
     const recorded = historyList.at(-1)?.key === JSON.stringify([frame.b, frame.hand])
     el('remember').hidden = false
     el('remember').disabled = recorded
@@ -157,12 +166,21 @@ function analyze(frame) {
   job.postMessage({b:frame.b, hand:frame.hand, history:historyList})
 }
 
-function accept(frame) {
-  if (automation.consume(frame)) {
+async function play(frame) {
+  if (await automation.play(frame, move) === 'retry') {
     stableKey = ''
+    clearAdvice('Nouvelle lecture…')
+  }
+}
+
+function accept(frame) {
+  lastFrame = frame
+  if (automation.consume(frame)) {
+    if (stableKey) clearAdvice('Vérification de la pose…')
+    stableKey = ''
+    paint(frame)
     return
   }
-  lastFrame = frame
   const key = JSON.stringify([frame.b, frame.hand, frame.doubts])
   const threshold = source === 'Direct' ? 3 : 1
   if (key !== stableKey) {
@@ -171,30 +189,34 @@ function accept(frame) {
     clearAdvice('Lecture en cours…')
   }
   paint(frame)
-  if (++repeats !== threshold) {
-    if (move && repeats > threshold && source === 'Direct') automation.play(frame, move)
+  if (++repeats < threshold) return
+  if (repeats > threshold) {
+    if (move && automation.active()) play(frame)
+    // Let brief animations finish before asking for a manual confirmation.
+    if (repeats === 6 && source === 'Direct' && !automation.active() && !move && !worker &&
+        (frame.doubts.length || !Rules.consistent(previous, frame))) {
+      el('move').textContent = 'À vérifier'
+      el('confirm').hidden = false
+    }
     return
   }
-  const consistent = Rules.consistent(previous, frame)
-  if (frame.doubts.length || !consistent) {
-    if (automation.active()) automation.off('Lecture incertaine. Mode conseil.')
-    const reason = frame.doubts.length ? 'Lecture incertaine · '+frame.doubts.join(', ') : 'Plusieurs changements détectés. Vérifie la capture.'
-    clearAdvice('À vérifier', reason)
-    el('confirm').hidden = false
+  if (frame.doubts.length || !Rules.consistent(previous, frame)) {
+    const reason = frame.doubts.length ? 'Lecture incertaine · '+frame.doubts.join(', ') : 'Plusieurs changements détectés.'
+    automation.wait()
+    const manual = source !== 'Direct'
+    clearAdvice(manual ? 'À vérifier' : 'Nouvelle lecture…', reason)
+    el('confirm').hidden = !manual
     return
   }
   analyze(frame)
 }
 
 function failure(text) {
-  if (automation.consume(null)) {
-    stableKey = ''
-    return
-  }
-  if (automation.active()) automation.off('Capture interrompue.')
+  const verifying = automation.consume(null)
+  automation.wait()
   stableKey = ''
   lastFrame = null
-  clearAdvice('En attente', text)
+  clearAdvice(verifying ? 'Vérification de la pose…' : 'En attente', text)
   paint(null)
 }
 
@@ -275,9 +297,9 @@ el('pin').onchange = async event => {
   try { box.checked = await desktop.pin(box.checked) }
   finally { box.disabled = false }
 }
-el('remember').onclick = () => {
-  const {b, hand} = previous
+function rememberHand({b, hand}) {
   const key = JSON.stringify([b, hand])
+  if (historyList.at(-1)?.key === key) return
   const observation = {key, hand, n:b.length, fill:Rules.occupied(b)/(b.length*b.length)}
   historyList = historyList.concat(observation).slice(-500)
   el('remember').disabled = true
@@ -288,6 +310,7 @@ el('remember').onclick = () => {
     el('remember').textContent = 'Mémorisé pour la session'
   }
 }
+el('remember').onclick = () => rememberHand(previous)
 el('confirm').onclick = () => analyze(lastFrame)
 el('choose').onclick = choose
 el('refresh').onclick = listSources

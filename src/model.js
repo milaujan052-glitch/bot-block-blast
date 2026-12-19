@@ -21,13 +21,36 @@ const Model=(()=>{
       return {s,k,p,low:center-delta,high:center+delta}
     })
   }
+  // Cover the catalogue in fixed test hands, including the draws in the recording.
+  // They are stress tests, not predictions about the actual random generator.
+  const tests = stress.concat([
+    ['1/1','10/01','11/11/11'],['111/001','10/01','001/001/111'],
+    ['1/1/1','11/11','1']
+  ])
+  const covered = new Set(tests.flat())
+  const extra = Rules.catalog.filter(s=>!covered.has(s))
+  for(let i=0;i<extra.length;i+=3){
+    tests.push([extra[i], extra[i+1] || '11', extra[i+2] || '111'])
+  }
+
   function scenarios(hist){
-    if(hist.length<12)return stress.map((h,i)=>[h,stress[(i+3)%stress.length]])
-    // Deterministic stratified sample of consecutive draws, reproducible on re-analysis.
-    return Array.from({length:Math.min(16,hist.length-1)},(_,i)=>{
-      const j=Math.floor(i*(hist.length-1)/Math.min(16,hist.length-1))
-      return [hist[j].hand,hist[j+1].hand]
-    })
+    const paths = []
+    // Replay complete hands rather than independently sampling their three slots.
+    // Keep difficult hypothetical draws even after learning from a narrow history.
+    const realCount = Math.min(20, Math.max(0, hist.length-3))
+    const testCount = Math.max(8, tests.length-realCount)
+    const total = testCount + realCount
+    let real=0, synthetic=0
+    for(let i=0;i<total;i++){
+      if(Math.floor((i+1)*realCount/total)>real){
+        const j = Math.floor(real++ * (hist.length-3) / realCount)
+        paths.push({observed:true, hands:hist.slice(j,j+4).map(h=>h.hand)})
+      }else{
+        const j = Math.floor(synthetic++ * tests.length / testCount)
+        paths.push({observed:false, hands:[0,5,11,17].map(offset=>tests[(j+offset)%tests.length])})
+      }
+    }
+    return paths
   }
   return {pool,stats,scenarios}
 })()

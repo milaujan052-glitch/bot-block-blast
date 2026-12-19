@@ -77,6 +77,7 @@ app.whenReady().then(() => {
       await active.play(position, move)
       return null
     } catch (error) {
+      if (active === player && error.code === 'RECHECK') return {retry:true}
       if (active === player) disable()
       return error.message
     }

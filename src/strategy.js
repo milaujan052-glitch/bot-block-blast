@@ -3,7 +3,7 @@ const Strategy=(()=>{
   // Cheap evaluation for every leaf. Exposed edges measure fragmentation.
   function quick(b){
     const n=b.length,full=(1<<n)-1
-    let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full
+    let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full,wide=0,tall=0
     for(let i=0;i<n;i++){
       const r=b[i],free=full^r
       blocks+=count[r]
@@ -11,6 +11,8 @@ const Strategy=(()=>{
       near+=count[r]===n-1?2:count[r]===n-2?1:0
       const a=free&(free>>1)&(free>>2)
       if(i>=2)space+=count[a&pairs]
+      wide+=count[a&(a>>2)]
+      if(i>=4)tall+=count[free & ~(b[i-1]|b[i-2]|b[i-3]|b[i-4])]
       pairs=prev&a
       prev=a
     }
@@ -19,7 +21,8 @@ const Strategy=(()=>{
       for(let y=0;y<n;y++)total+=(b[y]>>x)&1
       near+=total===n-1?2:total===n-2?1:0
     }
-    return -blocks*1.35-edges*.65+near*1.15+Math.min(space,6)*2
+    return -blocks*2.15-edges*.75+near*1.2+Math.min(space,5)*2.3+
+      Math.min(5,wide)+Math.min(5,tall)
   }
   function regions(b){
     const n=b.length,a=b.slice(),sizes=[]
@@ -75,8 +78,7 @@ const Strategy=(()=>{
     if(list.length>width)list.pop()
   }
   const reward=l=>l*3+l*l*2
-  function future(b,hand){
-    const options=moves(b,hand)
+  function future(b,options,width){
     let beam=[{b,used:0,bonus:0}]
     for(let d=0;d<3;d++){
       const next=[]
@@ -85,7 +87,7 @@ const Strategy=(()=>{
           const r=play(node.b,p)
           if(!r)continue
           const bonus=node.bonus+reward(r.lines)
-          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},6)
+          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},width)
         }
       }
       if(!next.length)return null
@@ -93,6 +95,54 @@ const Strategy=(()=>{
     }
     return beam[0]
   }
+  // Each future hand is solved with only the information available at that turn.
+  // A wider second pass checks apparent dead ends before counting a loss.
+  function project(finalists,scenarios,deadline){
+    const options = new Map()
+    const cache = new Map()
+    let trials=0, replays=0
+    function advance(b,hand){
+      const key = hand.join()
+      if(!options.has(key))options.set(key,moves(b,hand))
+      const id = key+'|'+b.join()
+      if(!cache.has(id)){
+        const choices = options.get(key)
+        cache.set(id,future(b,choices,7) || future(b,choices,28))
+      }
+      return cache.get(id)
+    }
+    for(const scenario of scenarios){
+      const run=[]
+      for(const f of finalists){
+        let board=f.b, survived=0, quality=0
+        for(const hand of scenario.hands){
+          if(performance.now()>=deadline)break
+          const next=advance(board,hand)
+          if(!next)break
+          survived++
+          board=next.b
+          quality+=next.value / survived
+        }
+        if(performance.now()>=deadline)break
+        run.push({survived,quality})
+      }
+      // Never compare two candidates evaluated on different draws.
+      if(run.length!==finalists.length)break
+      trials++
+      if(scenario.observed)replays++
+      run.forEach(({survived,quality},i)=>{
+        const f=finalists[i]
+        f.horizon=Math.max(f.horizon,survived)
+        if(survived===0)f.fail++
+        else if(survived<scenario.hands.length)f.later++
+        const penalty=[360,170,85,40,0][survived]
+        f.quality+=quality*.12-penalty
+      })
+    }
+    if(trials)for(const f of finalists)f.value+=f.quality/trials
+    return {trials,replays}
+  }
+
   function solve({b,hand,history=[],budget=2500}){
     const begin=performance.now(),deadline=begin+budget
     const options=moves(b,hand),depth=hand.filter(Boolean).length
@@ -104,8 +154,8 @@ const Strategy=(()=>{
       if(path.length===depth){
         leaves++
         const value=quick(board)+bonus
-        if(best.length<80||value>best.at(-1).value)
-          keep(best,{b:board,value,bonus,path:path.slice()},80)
+        if(best.length<144||value>best.at(-1).value)
+          keep(best,{b:board,value,bonus,path:path.slice()},144)
         return
       }
       for(let i=0;i<hand.length;i++)if(!(used&(1<<i))){
@@ -123,29 +173,12 @@ const Strategy=(()=>{
     if(depth)walk(b,0,0)
     const finalists=best.map(v=>{
       const info=detail(v.b,library)
-      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0}
-    }).sort((a,b)=>b.value-a.value).slice(0,7)
-    // All finalists face the same scenarios. Discard incomplete comparisons.
-    let trials=0
-    if(finalists.length)for(const [a,c] of scenarios){
-      const run=[]
-      for(const f of finalists){
-        if(performance.now()>deadline)break
-        const first=future(f.b,a)
-        const second=first&&future(first.b,c)
-        run.push({fail:!first,later:!!first&&!second,quality:second?second.value:0})
-      }
-      if(run.length!==finalists.length)break
-      trials++
-      run.forEach((v,i)=>{
-        const f=finalists[i]
-        f.fail+=+v.fail;f.later+=+v.later;f.quality+=v.quality
-      })
-    }
-    for(const f of finalists)if(trials)
-      f.value+=(f.quality*.18-f.fail*350-f.later*140)/trials
+      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0,horizon:0}
+    }).sort((a,b)=>b.value-a.value).slice(0,10)
+    const projection=finalists.length ? project(finalists,scenarios,deadline) :
+      {trials:0,replays:0}
     finalists.sort((a,b)=>b.value-a.value)
-    return {plans:finalists.slice(0,3),leaves,partial,trials,depth,library:library.length,
+    return {plans:finalists.slice(0,3),leaves,partial,...projection,depth,library:library.length,
       observed:hist.length,ms:Math.round(performance.now()-begin)}
   }
   return {solve,regions,detail}

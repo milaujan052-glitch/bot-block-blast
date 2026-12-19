@@ -34,8 +34,8 @@ const Advice=(()=>{
   function forecast(r,f,choice){
     const stat=(n,label)=>'<div><strong>'+n+'</strong><small>'+label+'</small></div>'
     const pick=r.plans.length<2?'':'<select aria-label="Plan" id="choice">'+r.plans.map((_,i)=>'<option value="'+i+'" '+(choice===i?'selected':'')+'>'+(i?'Variante '+i:'Plan conseillé')+'</option>').join('')+'</select>'
-    const risk=r.trials?(f.fail+f.later)+' blocage(s) sur '+r.trials+' '+(r.observed>=12?'scénarios historiques':'scénarios de test')+' dont '+f.fail+' dès le prochain tirage.':'Aucun scénario futur terminé.'
-    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+(r.trials?6:0),'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
+    const risk=r.trials?(f.fail+f.later)+' blocage(s) sur '+r.trials+' scénarios, dont '+f.fail+' dès le prochain tirage. '+r.replays+' scénario(s) issu(s) de ton historique.':'Aucun scénario futur terminé.'
+    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+3*f.horizon,'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
   }
   return {shape,board,explain,steps,forecast}
 })()

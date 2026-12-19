@@ -2,9 +2,9 @@
 // with the detected frame, never with the position of the game on the screen.
 const Vision=((Rules)=>{
   function locate({data:d,width:w,height:h}){
-    const navy=i=>d[i]<19&&d[i+1]<50&&Math.abs(d[i+2]-122)<19&&d[i+3]>200
+    const navy=i=>d[i]<30&&d[i+1]<51&&d[i+2]>=91&&d[i+2]<142&&d[i+3]>200
     let best
-    for(let y=0;y<h;y+=2){
+    for(let y=0;y<h;y++){
       let start=-1
       for(let x=0;x<=w;x++){
         if(x<w&&navy(4*(y*w+x))){if(start<0)start=x;continue}
@@ -22,7 +22,9 @@ const Vision=((Rules)=>{
           for(const [u,v] of [[a,m],[a,size-m],[m,a],[size-m,a]])
             if(navy(4*((top+v)*w+l+u)))hit++
         }
-        if(hit>=71&&(!best||hit>best.hit||hit===best.hit&&size>best.size))best={l,top,size,hit}
+        // Allow a few more compressed border pixels on small captures.
+        const minimum = size < 250 ? 67 : 68
+        if(hit>=minimum&&(!best||hit>best.hit||hit===best.hit&&size>best.size))best={l,top,size,hit}
       }
     }
     if(!best)throw Error('Cadre bleu introuvable. Montre la grille entière et les pièces.')
@@ -63,6 +65,17 @@ const Vision=((Rules)=>{
     if(b.includes(full)||b.reduce((v,r)=>v&r,full))doubts.push('ligne ou colonne en cours d’effacement')
     return {b,doubts}
   }
+  function connected(piece){
+    const reached = piece.rows.map(()=>0)
+    reached[0] = piece.rows[0] & -piece.rows[0]
+    for(let i=1;i<piece.size;i++){
+      for(let y=0;y<piece.h;y++){
+        const adjacent = reached[y-1] | reached[y] | reached[y+1]
+        reached[y] = piece.rows[y] & (adjacent | adjacent<<1 | adjacent>>1)
+      }
+    }
+    return reached.every((mask,y)=>mask===piece.rows[y])
+  }
   function pieces({data:d,width:w,height:h},g){
     const {l,top,size}=g,pitch=size*.0401
     const bg=i=>d[i]>=24&&d[i]<91&&d[i+1]>=30&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
@@ -82,11 +95,14 @@ const Vision=((Rules)=>{
       let left=w,right=0,up=h,down=0,total=0
       for(let y=Math.ceil(cy-2.55*pitch);y<=cy+2.55*pitch;y++)
         for(let x=Math.ceil(cx-2.65*pitch);x<=cx+2.65*pitch;x++){
-          if(bg(4*(y*w+x)))continue
+          // Discard isolated compression artefacts and one-pixel colour fringes.
+          const index=4*(y*w+x)
+          if(bg(index) || (bg(index-4) && bg(index+4)) ||
+            (bg(index-4*w) && bg(index+4*w)))continue
           left=Math.min(left,x);right=Math.max(right,x)
           up=Math.min(up,y);down=Math.max(down,y);total++
         }
-      if(!total)return null
+      if(total < pitch*pitch*.06)return null
       const dx=(right-left+1)/pitch,dy=(down-up+1)/pitch
       const cols=Math.round(dx),rows=Math.round(dy)
       if(!cols||!rows||cols>5||rows>5||Math.abs(dx-cols)>.29||Math.abs(dy-rows)>.29||
@@ -110,7 +126,11 @@ const Vision=((Rules)=>{
       const s=lines.join('/')
       try{
         const p=Rules.shape(s)
-        if(Math.abs(total/(pitch*pitch*p.size)-1)>.25||!Rules.catalog.includes(s))doubts.push(label)
+        const areaError=Math.abs(total/(pitch*pitch*p.size)-1)
+        // The catalogue is a forecast list, not an exhaustive list of game pieces.
+        // Require stronger area and connectivity evidence for novel shapes.
+        if(areaError>.25 || (!Rules.catalog.includes(s) && (areaError>.14 || !connected(p))))
+          doubts.push(label)
         return s
       }catch{doubts.push(label);return null}
     })

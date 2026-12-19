@@ -131,8 +131,16 @@ function createDrag(driver) {
       check()
       if (driver.held()) throw Error('Relâche le bouton de la souris.')
       const before = driver.snapshot(rect)
-      const frame = Vision.read(before)
-      if (!samePosition(frame, position)) throw Error('Le plateau a changé.')
+      let frame
+      try {
+        frame = Vision.read(before)
+        if (!samePosition(frame, position)) throw Error('Le plateau a changé.')
+        if (frame.doubts.length) throw Error('Lecture incertaine.')
+      } catch (error) {
+        // No mouse input yet. Let the panel reacquire a stable position.
+        error.code = 'RECHECK'
+        throw error
+      }
       const shape = geometry(frame, move)
       const start = screenPoint(shape.grab)
       // In the recorded game the cursor is about 200 px below the piece

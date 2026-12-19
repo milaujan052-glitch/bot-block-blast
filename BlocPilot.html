@@ -235,13 +235,36 @@ const Model=(()=>{
       return {s,k,p,low:center-delta,high:center+delta}
     })
   }
+  // Cover the catalogue in fixed test hands, including the draws in the recording.
+  // They are stress tests, not predictions about the actual random generator.
+  const tests = stress.concat([
+    ['1/1','10/01','11/11/11'],['111/001','10/01','001/001/111'],
+    ['1/1/1','11/11','1']
+  ])
+  const covered = new Set(tests.flat())
+  const extra = Rules.catalog.filter(s=>!covered.has(s))
+  for(let i=0;i<extra.length;i+=3){
+    tests.push([extra[i], extra[i+1] || '11', extra[i+2] || '111'])
+  }
+
   function scenarios(hist){
-    if(hist.length<12)return stress.map((h,i)=>[h,stress[(i+3)%stress.length]])
-    // Deterministic stratified sample of consecutive draws, reproducible on re-analysis.
-    return Array.from({length:Math.min(16,hist.length-1)},(_,i)=>{
-      const j=Math.floor(i*(hist.length-1)/Math.min(16,hist.length-1))
-      return [hist[j].hand,hist[j+1].hand]
-    })
+    const paths = []
+    // Replay complete hands rather than independently sampling their three slots.
+    // Keep difficult hypothetical draws even after learning from a narrow history.
+    const realCount = Math.min(20, Math.max(0, hist.length-3))
+    const testCount = Math.max(8, tests.length-realCount)
+    const total = testCount + realCount
+    let real=0, synthetic=0
+    for(let i=0;i<total;i++){
+      if(Math.floor((i+1)*realCount/total)>real){
+        const j = Math.floor(real++ * (hist.length-3) / realCount)
+        paths.push({observed:true, hands:hist.slice(j,j+4).map(h=>h.hand)})
+      }else{
+        const j = Math.floor(synthetic++ * tests.length / testCount)
+        paths.push({observed:false, hands:[0,5,11,17].map(offset=>tests[(j+offset)%tests.length])})
+      }
+    }
+    return paths
   }
   return {pool,stats,scenarios}
 })()
@@ -251,7 +274,7 @@ const Model=(()=>{
   // Cheap evaluation for every leaf. Exposed edges measure fragmentation.
   function quick(b){
     const n=b.length,full=(1<<n)-1
-    let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full
+    let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full,wide=0,tall=0
     for(let i=0;i<n;i++){
       const r=b[i],free=full^r
       blocks+=count[r]
@@ -259,6 +282,8 @@ const Model=(()=>{
       near+=count[r]===n-1?2:count[r]===n-2?1:0
       const a=free&(free>>1)&(free>>2)
       if(i>=2)space+=count[a&pairs]
+      wide+=count[a&(a>>2)]
+      if(i>=4)tall+=count[free & ~(b[i-1]|b[i-2]|b[i-3]|b[i-4])]
       pairs=prev&a
       prev=a
     }
@@ -267,7 +292,8 @@ const Model=(()=>{
       for(let y=0;y<n;y++)total+=(b[y]>>x)&1
       near+=total===n-1?2:total===n-2?1:0
     }
-    return -blocks*1.35-edges*.65+near*1.15+Math.min(space,6)*2
+    return -blocks*2.15-edges*.75+near*1.2+Math.min(space,5)*2.3+
+      Math.min(5,wide)+Math.min(5,tall)
   }
   function regions(b){
     const n=b.length,a=b.slice(),sizes=[]
@@ -323,8 +349,7 @@ const Model=(()=>{
     if(list.length>width)list.pop()
   }
   const reward=l=>l*3+l*l*2
-  function future(b,hand){
-    const options=moves(b,hand)
+  function future(b,options,width){
     let beam=[{b,used:0,bonus:0}]
     for(let d=0;d<3;d++){
       const next=[]
@@ -333,7 +358,7 @@ const Model=(()=>{
           const r=play(node.b,p)
           if(!r)continue
           const bonus=node.bonus+reward(r.lines)
-          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},6)
+          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},width)
         }
       }
       if(!next.length)return null
@@ -341,6 +366,54 @@ const Model=(()=>{
     }
     return beam[0]
   }
+  // Each future hand is solved with only the information available at that turn.
+  // A wider second pass checks apparent dead ends before counting a loss.
+  function project(finalists,scenarios,deadline){
+    const options = new Map()
+    const cache = new Map()
+    let trials=0, replays=0
+    function advance(b,hand){
+      const key = hand.join()
+      if(!options.has(key))options.set(key,moves(b,hand))
+      const id = key+'|'+b.join()
+      if(!cache.has(id)){
+        const choices = options.get(key)
+        cache.set(id,future(b,choices,7) || future(b,choices,28))
+      }
+      return cache.get(id)
+    }
+    for(const scenario of scenarios){
+      const run=[]
+      for(const f of finalists){
+        let board=f.b, survived=0, quality=0
+        for(const hand of scenario.hands){
+          if(performance.now()>=deadline)break
+          const next=advance(board,hand)
+          if(!next)break
+          survived++
+          board=next.b
+          quality+=next.value / survived
+        }
+        if(performance.now()>=deadline)break
+        run.push({survived,quality})
+      }
+      // Never compare two candidates evaluated on different draws.
+      if(run.length!==finalists.length)break
+      trials++
+      if(scenario.observed)replays++
+      run.forEach(({survived,quality},i)=>{
+        const f=finalists[i]
+        f.horizon=Math.max(f.horizon,survived)
+        if(survived===0)f.fail++
+        else if(survived<scenario.hands.length)f.later++
+        const penalty=[360,170,85,40,0][survived]
+        f.quality+=quality*.12-penalty
+      })
+    }
+    if(trials)for(const f of finalists)f.value+=f.quality/trials
+    return {trials,replays}
+  }
+
   function solve({b,hand,history=[],budget=2500}){
     const begin=performance.now(),deadline=begin+budget
     const options=moves(b,hand),depth=hand.filter(Boolean).length
@@ -352,8 +425,8 @@ const Model=(()=>{
       if(path.length===depth){
         leaves++
         const value=quick(board)+bonus
-        if(best.length<80||value>best.at(-1).value)
-          keep(best,{b:board,value,bonus,path:path.slice()},80)
+        if(best.length<144||value>best.at(-1).value)
+          keep(best,{b:board,value,bonus,path:path.slice()},144)
         return
       }
       for(let i=0;i<hand.length;i++)if(!(used&(1<<i))){
@@ -371,29 +444,12 @@ const Model=(()=>{
     if(depth)walk(b,0,0)
     const finalists=best.map(v=>{
       const info=detail(v.b,library)
-      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0}
-    }).sort((a,b)=>b.value-a.value).slice(0,7)
-    // All finalists face the same scenarios. Discard incomplete comparisons.
-    let trials=0
-    if(finalists.length)for(const [a,c] of scenarios){
-      const run=[]
-      for(const f of finalists){
-        if(performance.now()>deadline)break
-        const first=future(f.b,a)
-        const second=first&&future(first.b,c)
-        run.push({fail:!first,later:!!first&&!second,quality:second?second.value:0})
-      }
-      if(run.length!==finalists.length)break
-      trials++
-      run.forEach((v,i)=>{
-        const f=finalists[i]
-        f.fail+=+v.fail;f.later+=+v.later;f.quality+=v.quality
-      })
-    }
-    for(const f of finalists)if(trials)
-      f.value+=(f.quality*.18-f.fail*350-f.later*140)/trials
+      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0,horizon:0}
+    }).sort((a,b)=>b.value-a.value).slice(0,10)
+    const projection=finalists.length ? project(finalists,scenarios,deadline) :
+      {trials:0,replays:0}
     finalists.sort((a,b)=>b.value-a.value)
-    return {plans:finalists.slice(0,3),leaves,partial,trials,depth,library:library.length,
+    return {plans:finalists.slice(0,3),leaves,partial,...projection,depth,library:library.length,
       observed:hist.length,ms:Math.round(performance.now()-begin)}
   }
   return {solve,regions,detail}
@@ -492,13 +548,36 @@ const Model=(()=>{
       return {s,k,p,low:center-delta,high:center+delta}
     })
   }
+  // Cover the catalogue in fixed test hands, including the draws in the recording.
+  // They are stress tests, not predictions about the actual random generator.
+  const tests = stress.concat([
+    ['1/1','10/01','11/11/11'],['111/001','10/01','001/001/111'],
+    ['1/1/1','11/11','1']
+  ])
+  const covered = new Set(tests.flat())
+  const extra = Rules.catalog.filter(s=>!covered.has(s))
+  for(let i=0;i<extra.length;i+=3){
+    tests.push([extra[i], extra[i+1] || '11', extra[i+2] || '111'])
+  }
+
   function scenarios(hist){
-    if(hist.length<12)return stress.map((h,i)=>[h,stress[(i+3)%stress.length]])
-    // Deterministic stratified sample of consecutive draws, reproducible on re-analysis.
-    return Array.from({length:Math.min(16,hist.length-1)},(_,i)=>{
-      const j=Math.floor(i*(hist.length-1)/Math.min(16,hist.length-1))
-      return [hist[j].hand,hist[j+1].hand]
-    })
+    const paths = []
+    // Replay complete hands rather than independently sampling their three slots.
+    // Keep difficult hypothetical draws even after learning from a narrow history.
+    const realCount = Math.min(20, Math.max(0, hist.length-3))
+    const testCount = Math.max(8, tests.length-realCount)
+    const total = testCount + realCount
+    let real=0, synthetic=0
+    for(let i=0;i<total;i++){
+      if(Math.floor((i+1)*realCount/total)>real){
+        const j = Math.floor(real++ * (hist.length-3) / realCount)
+        paths.push({observed:true, hands:hist.slice(j,j+4).map(h=>h.hand)})
+      }else{
+        const j = Math.floor(synthetic++ * tests.length / testCount)
+        paths.push({observed:false, hands:[0,5,11,17].map(offset=>tests[(j+offset)%tests.length])})
+      }
+    }
+    return paths
   }
   return {pool,stats,scenarios}
 })()
@@ -507,9 +586,9 @@ const Model=(()=>{
 // with the detected frame, never with the position of the game on the screen.
 const Vision=((Rules)=>{
   function locate({data:d,width:w,height:h}){
-    const navy=i=>d[i]<19&&d[i+1]<50&&Math.abs(d[i+2]-122)<19&&d[i+3]>200
+    const navy=i=>d[i]<30&&d[i+1]<51&&d[i+2]>=91&&d[i+2]<142&&d[i+3]>200
     let best
-    for(let y=0;y<h;y+=2){
+    for(let y=0;y<h;y++){
       let start=-1
       for(let x=0;x<=w;x++){
         if(x<w&&navy(4*(y*w+x))){if(start<0)start=x;continue}
@@ -527,7 +606,9 @@ const Vision=((Rules)=>{
           for(const [u,v] of [[a,m],[a,size-m],[m,a],[size-m,a]])
             if(navy(4*((top+v)*w+l+u)))hit++
         }
-        if(hit>=71&&(!best||hit>best.hit||hit===best.hit&&size>best.size))best={l,top,size,hit}
+        // Allow a few more compressed border pixels on small captures.
+        const minimum = size < 250 ? 67 : 68
+        if(hit>=minimum&&(!best||hit>best.hit||hit===best.hit&&size>best.size))best={l,top,size,hit}
       }
     }
     if(!best)throw Error('Cadre bleu introuvable. Montre la grille entière et les pièces.')
@@ -568,6 +649,17 @@ const Vision=((Rules)=>{
     if(b.includes(full)||b.reduce((v,r)=>v&r,full))doubts.push('ligne ou colonne en cours d’effacement')
     return {b,doubts}
   }
+  function connected(piece){
+    const reached = piece.rows.map(()=>0)
+    reached[0] = piece.rows[0] & -piece.rows[0]
+    for(let i=1;i<piece.size;i++){
+      for(let y=0;y<piece.h;y++){
+        const adjacent = reached[y-1] | reached[y] | reached[y+1]
+        reached[y] = piece.rows[y] & (adjacent | adjacent<<1 | adjacent>>1)
+      }
+    }
+    return reached.every((mask,y)=>mask===piece.rows[y])
+  }
   function pieces({data:d,width:w,height:h},g){
     const {l,top,size}=g,pitch=size*.0401
     const bg=i=>d[i]>=24&&d[i]<91&&d[i+1]>=30&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
@@ -587,11 +679,14 @@ const Vision=((Rules)=>{
       let left=w,right=0,up=h,down=0,total=0
       for(let y=Math.ceil(cy-2.55*pitch);y<=cy+2.55*pitch;y++)
         for(let x=Math.ceil(cx-2.65*pitch);x<=cx+2.65*pitch;x++){
-          if(bg(4*(y*w+x)))continue
+          // Discard isolated compression artefacts and one-pixel colour fringes.
+          const index=4*(y*w+x)
+          if(bg(index) || (bg(index-4) && bg(index+4)) ||
+            (bg(index-4*w) && bg(index+4*w)))continue
           left=Math.min(left,x);right=Math.max(right,x)
           up=Math.min(up,y);down=Math.max(down,y);total++
         }
-      if(!total)return null
+      if(total < pitch*pitch*.06)return null
       const dx=(right-left+1)/pitch,dy=(down-up+1)/pitch
       const cols=Math.round(dx),rows=Math.round(dy)
       if(!cols||!rows||cols>5||rows>5||Math.abs(dx-cols)>.29||Math.abs(dy-rows)>.29||
@@ -615,7 +710,11 @@ const Vision=((Rules)=>{
       const s=lines.join('/')
       try{
         const p=Rules.shape(s)
-        if(Math.abs(total/(pitch*pitch*p.size)-1)>.25||!Rules.catalog.includes(s))doubts.push(label)
+        const areaError=Math.abs(total/(pitch*pitch*p.size)-1)
+        // The catalogue is a forecast list, not an exhaustive list of game pieces.
+        // Require stronger area and connectivity evidence for novel shapes.
+        if(areaError>.25 || (!Rules.catalog.includes(s) && (areaError>.14 || !connected(p))))
+          doubts.push(label)
         return s
       }catch{doubts.push(label);return null}
     })
@@ -721,8 +820,8 @@ const Advice=(()=>{
   function forecast(r,f,choice){
     const stat=(n,label)=>'<div><strong>'+n+'</strong><small>'+label+'</small></div>'
     const pick=r.plans.length<2?'':'<select aria-label="Plan" id="choice">'+r.plans.map((_,i)=>'<option value="'+i+'" '+(choice===i?'selected':'')+'>'+(i?'Variante '+i:'Plan conseillé')+'</option>').join('')+'</select>'
-    const risk=r.trials?(f.fail+f.later)+' blocage(s) sur '+r.trials+' '+(r.observed>=12?'scénarios historiques':'scénarios de test')+' dont '+f.fail+' dès le prochain tirage.':'Aucun scénario futur terminé.'
-    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+(r.trials?6:0),'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
+    const risk=r.trials?(f.fail+f.later)+' blocage(s) sur '+r.trials+' scénarios, dont '+f.fail+' dès le prochain tirage. '+r.replays+' scénario(s) issu(s) de ton historique.':'Aucun scénario futur terminé.'
+    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+3*f.horizon,'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
   }
   return {shape,board,explain,steps,forecast}
 })()
@@ -915,7 +1014,7 @@ function updateStats(){
   const forecasts=pool.filter(h=>typeof h.hit==='boolean')
   const summary=(known.length?'<p>'+known.filter(h=>h.completed).length+' tirages terminés sur '+known.length+' résultats renseignés.</p>':'')+
     (forecasts.length?'<p>La forme la plus fréquente avant chaque tirage est apparue '+forecasts.filter(h=>h.hit).length+' fois sur '+forecasts.length+' prévisions.</p>':'')
-  $('stats').innerHTML=summary+'<p>'+pool.length+' tirage(s) comparable(s). '+(pool.length<12?'Scénarios de test jusqu’à 12 tirages. ':'')+'Fréquence de présence par tirage et intervalle indicatif à 95 %. Le prochain tirage reste inconnu.</p>'+
+  $('stats').innerHTML=summary+'<p>'+pool.length+' tirage(s) comparable(s). '+(pool.length<4?'L’historique sert aux simulations dès 4 tirages comparables. ':'')+'Fréquence de présence par tirage et intervalle indicatif à 95 %. Le prochain tirage reste inconnu.</p>'+
     Model.stats(pool).map(v=>'<div class="row">'+Advice.shape(v.s,9)+'<b>'+Math.round(v.p*100)+' %</b> · '+v.k+' fois <small>('+Math.round(v.low*100)+' à '+Math.round(v.high*100)+' %)</small></div>').join('')
 }
 function persist(refresh=true){

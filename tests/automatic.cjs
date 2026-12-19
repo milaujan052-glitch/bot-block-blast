@@ -74,7 +74,11 @@ test('Fenêtre masquée, position différente, coup illégal et arrêt en vol', 
   driver.active=()=>false
   await assert.rejects(drag.play(frame,move), /inactive/)
   driver.active=()=>true
-  await assert.rejects(drag.play({...frame,b:move.b},move),/changé/)
+  await assert.rejects(drag.play({...frame,b:move.b},move),{code:'RECHECK',message:/changé/})
+  const snapshot = driver.snapshot
+  driver.snapshot = () => ({...image,data:Buffer.alloc(image.data.length)})
+  await assert.rejects(drag.play(frame,move),{code:'RECHECK'})
+  driver.snapshot = snapshot
   await assert.rejects(drag.play(frame,{...move,x:1}),/indisponible/)
   await assert.rejects(drag.play(frame,{...move,s:'1/1/1'}),/incertaine/)
   assert.equal(driver.events.length,0)
@@ -87,11 +91,12 @@ test('Fenêtre masquée, position différente, coup illégal et arrêt en vol', 
   assert.deepEqual(driver.events.map(e=>e.down),[true,false])
 })
 
-test('Un seul geste puis trois lectures conformes ou arrêt par délai', async () => {
+test('Une animation longue suspend les gestes sans désactiver le mode automatique', async () => {
   let timer, calls=0, disabled=0
   const clock={setTimeout(fn){timer=fn},clearTimeout(){timer=null}}
   const api={enable:async()=>null,disable(){disabled++},play:async()=>{calls++;return null}}
-  const auto=createAutomation(api,()=>{},clock)
+  const verified=[]
+  const auto=createAutomation(api,()=>{},clock,position=>verified.push(position))
   await auto.play(frame,move)
   assert.equal(calls,0)
   await auto.enable()
@@ -105,12 +110,53 @@ test('Un seul geste puis trois lectures conformes ou arrêt par délai', async (
   assert.ok(auto.consume(next))
   assert.ok(auto.consume(next))
   assert.equal(auto.consume(next),false)
-  const second = {i:2,s:'11111',x:3,y:5,b:[]}
+  assert.deepEqual(verified,[{b:frame.b,hand:frame.hand}])
+  const second = {i:2,s:'11111',x:3,y:5,b:move.b}
   await auto.play(next,second)
   assert.equal(calls,2)
   timer()
   await auto.play(next,second)
   assert.equal(calls,2)
+  assert.equal(disabled,0)
+  assert.equal(auto.active(),true)
+  const last={b:second.b,hand:[null,'1111',null],doubts:[]}
+  assert.ok(auto.consume(last))
+  assert.ok(auto.consume(null))
+  assert.ok(auto.consume({...last,doubts:['L1 C1']}))
+  assert.ok(auto.consume(last))
+  assert.ok(auto.consume(last))
+  assert.equal(auto.consume(last),false)
+  assert.equal(verified.length,1)
+  await auto.play(last,{i:1,s:'1111',b:frame.b})
+  assert.equal(calls,3)
+  const changed={...frame,hand:['1','11','111']}
+  assert.ok(auto.consume(frame))
+  assert.ok(auto.consume(changed))
+  assert.ok(auto.consume(frame))
+  assert.ok(auto.consume(frame))
+  assert.equal(auto.consume(frame),false)
+  assert.equal(verified.length,1)
+  auto.off()
   assert.equal(disabled,1)
   assert.equal(auto.active(),false)
+})
+
+test('Une relecture avant le clic reste possible. Une perte de focus arrête le jeu.', async () => {
+  let timer, calls=0, disabled=0
+  const clock={setTimeout(fn){timer=fn},clearTimeout(){timer=null}}
+  const api={enable:async()=>null,disable(){disabled++},
+    play:async()=>++calls===1 ? {retry:true} : 'Fenêtre inactive.'}
+  const auto=createAutomation(api,()=>{},clock)
+  await auto.enable()
+  timer()
+  auto.wait()
+  assert.equal(await auto.play({...frame,doubts:['pièce 2']},move),'retry')
+  assert.equal(calls,0)
+  assert.equal(await auto.play(frame,move),'retry')
+  assert.equal(auto.active(),true)
+  assert.equal(disabled,0)
+  await auto.play(frame,move)
+  assert.equal(calls,2)
+  assert.equal(auto.active(),false)
+  assert.equal(disabled,1)
 })

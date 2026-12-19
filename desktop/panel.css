@@ -48,3 +48,10 @@ dialog::backdrop { background:#040812bd }
 #autoState { font-size:11px; line-height:1.35; margin:4px 0 0 }
 #auto:disabled { cursor:default }
 aside { gap:9px }
+#projection { font-size:11px; color:var(--mint) }
+#projection:empty { display:none }
+@media(max-height:590px) {
+  aside { padding:12px; gap:7px }
+  #advice { padding-top:7px }
+  #piece { width:91px; height:52px }
+}
