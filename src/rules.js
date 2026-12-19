@@ -9,7 +9,8 @@ const Rules = (() => {
     const rows=lines.map(l=>parseInt([...l].reverse().join(''),2))
     return {s,w,h,rows,size:rows.reduce((a,r)=>a+count[r],0)}
   }
-  function rotations(s) {
+  // Different orientations are separate possible draws in the catalogue.
+  function catalogueOrientations(s) {
     const list=[]
     for(let i=0;i<4;i++){
       list.push(s)
@@ -20,7 +21,7 @@ const Rules = (() => {
   }
   const catalog=[...new Set(['1','11','111','1111','11111','11/11','111/111','111/111/111',
     '10/11','10/10/11','01/01/11','100/100/111','111/010','110/011','011/110',
-    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(rotations))]
+    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(catalogueOrientations))]
   const cache=new Map()
   function placements(n,s) {
     const key=n+':'+s
@@ -59,5 +60,5 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {rotations,shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent}
 })()

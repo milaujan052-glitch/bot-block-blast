@@ -51,7 +51,6 @@ button svg{width:18px;fill:none;stroke:currentColor;stroke-width:1.8}
 .shape i{width:var(--u);height:var(--u);border-radius:2px}
 .shape .fill{background:currentColor;box-shadow:inset 0 -2px #0002,inset 0 1px #fff4}
 .eyebrow{font-size:11px;font-weight:750;letter-spacing:1.4px}
-.notice{color:var(--amber);background:#342c24;border:1px solid #594736;padding:10px 12px;border-radius:10px;font-size:13px;margin:0 0 16px}
 .step{width:100%;margin-top:8px;padding:10px 12px;justify-content:flex-start;text-align:left;background:#101722;border:1px solid var(--stroke)}
 .step b{background:#ffffff12;border-radius:7px;padding:5px 9px}
 .step .icon{width:47px;height:36px;margin:0}
@@ -98,7 +97,6 @@ h3{font-size:21px}
 .float .panel{padding:9px;border:0}
 .float #board{max-width:min(56vh,100%)}
 .float .step{margin-top:3px;padding:3px 8px}
-.float .notice{margin-bottom:5px}
 .float h3{font-size:18px}
 </style>
 <body>
@@ -158,7 +156,8 @@ const Rules = (() => {
     const rows=lines.map(l=>parseInt([...l].reverse().join(''),2))
     return {s,w,h,rows,size:rows.reduce((a,r)=>a+count[r],0)}
   }
-  function rotations(s) {
+  // Different orientations are separate possible draws in the catalogue.
+  function catalogueOrientations(s) {
     const list=[]
     for(let i=0;i<4;i++){
       list.push(s)
@@ -169,7 +168,7 @@ const Rules = (() => {
   }
   const catalog=[...new Set(['1','11','111','1111','11111','11/11','111/111','111/111/111',
     '10/11','10/10/11','01/01/11','100/100/111','111/010','110/011','011/110',
-    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(rotations))]
+    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(catalogueOrientations))]
   const cache=new Map()
   function placements(n,s) {
     const key=n+':'+s
@@ -208,7 +207,7 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {rotations,shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent}
 })()
 
 const Model=(()=>{
@@ -398,27 +397,8 @@ const Model=(()=>{
   return {solve,regions,detail}
 })()
 
-onmessage=({data})=>{
-  const result=Strategy.solve(data)
-  // Never mix paid rotations with legal moves. Propose a separate rescue
-  // only if an exhaustive search has ruled out a normal finish.
-  if(!result.partial&&!result.leaves){
-    const choices=[]
-    for(const [i,s] of data.hand.entries()){
-      if(!s)continue
-      const t=Rules.rotations(s)[1]
-      if(t===s)continue
-      const plan=Strategy.solve({...data,hand:data.hand.with(i,t),budget:700})
-      if(plan.leaves)choices.push({...plan,rotation:i})
-    }
-    choices.sort((a,b)=>b.plans[0].value-a.plans[0].value)
-    if(choices.length){
-      postMessage(choices[0])
-      return
-    }
-  }
-  postMessage(result)
-}
+// Each tray slot has one fixed orientation for the entire search.
+onmessage = ({data}) => postMessage(Strategy.solve(data))
 </script>
 <script>// Each row is a bit mask, least significant bit at the left edge.
 const Rules = (() => {
@@ -431,7 +411,8 @@ const Rules = (() => {
     const rows=lines.map(l=>parseInt([...l].reverse().join(''),2))
     return {s,w,h,rows,size:rows.reduce((a,r)=>a+count[r],0)}
   }
-  function rotations(s) {
+  // Different orientations are separate possible draws in the catalogue.
+  function catalogueOrientations(s) {
     const list=[]
     for(let i=0;i<4;i++){
       list.push(s)
@@ -442,7 +423,7 @@ const Rules = (() => {
   }
   const catalog=[...new Set(['1','11','111','1111','11111','11/11','111/111','111/111/111',
     '10/11','10/10/11','01/01/11','100/100/111','111/010','110/011','011/110',
-    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(rotations))]
+    '10/01','100/010/001','010/111/010','111/010/010','101/111','11/11/10','11/11/01'].flatMap(catalogueOrientations))]
   const cache=new Map()
   function placements(n,s) {
     const key=n+':'+s
@@ -481,7 +462,7 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {rotations,shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent}
 })()
 
 const Model=(()=>{
@@ -734,7 +715,7 @@ const Advice=(()=>{
     const stat=(n,label)=>'<div><strong>'+n+'</strong><small>'+label+'</small></div>'
     const pick=r.plans.length<2?'':'<select aria-label="Plan" id="choice">'+r.plans.map((_,i)=>'<option value="'+i+'" '+(choice===i?'selected':'')+'>'+(i?'Variante '+i:'Plan conseillé')+'</option>').join('')+'</select>'
     const risk=r.trials?(f.fail+f.later)+' blocage(s) sur '+r.trials+' '+(r.observed>=12?'scénarios historiques':'scénarios de test')+' dont '+f.fail+' dès le prochain tirage.':'Aucun scénario futur terminé.'
-    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+(r.trials?6:0),'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+(r.rotation!=null?'Calcul après rotation. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
+    return '<div class="row"><h2>Projection</h2>'+pick+'</div><div class="metrics">'+stat(r.leaves.toLocaleString('fr-FR'),'séquences')+stat(f.info.diversity+'/'+r.library,'formes jouables')+stat(r.depth+(r.trials?6:0),'coups max.')+'</div><p>'+risk+' Ce résultat de simulation ne garantit pas la suite.</p><p>'+(r.partial?'Recherche limitée par le temps. ':'')+'Temps de recherche · '+r.ms+' ms</p>'
   }
   return {shape,board,explain,steps,forecast}
 })()
@@ -783,15 +764,14 @@ function message(title,text=''){
 function render(){
   const r=result,f=r.plans[choice]
   if(!f){
-    message(r.partial?'Temps de calcul écoulé':'Tirage bloqué',r.partial?'Aucune solution trouvée dans le délai.':'Aucun ordre ne permet de finir ce tirage, même avec une rotation horaire d’une seule pièce. Vérifie la saisie ou envisage une relance.')
+    message(r.partial?'Temps de calcul écoulé':'Tirage bloqué',r.partial?'Aucune solution trouvée dans le délai.':'Aucun ordre ne permet de poser toutes les pièces dans leur orientation actuelle. Vérifie la grille et les formes détectées.')
     updateStats()
     return
   }
   const p=f.path[index],hand=current.hand.slice()
   for(const prev of f.path.slice(0,index))hand[prev.i]=null
   draw(index?f.path[index-1].b:current.b,hand,p)
-  const warning=r.rotation==null?'':'<div class="notice"><b>Bonus nécessaire</b> · Tirage impossible tel quel. Si le jeu le permet, tourne la pièce '+(r.rotation+1)+' de 90° vers la droite avant de suivre ce plan.</div>'
-  $('advice').innerHTML=warning+Advice.explain(p,f.info)+Advice.steps(f.path,index)
+  $('advice').innerHTML=Advice.explain(p,f.info)+Advice.steps(f.path,index)
   $('advice').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{index=+btn.dataset.step;render()})
   $('forecast').hidden=false
   $('forecast').innerHTML=Advice.forecast(r,f,choice)

@@ -42,15 +42,14 @@ function message(title,text=''){
 function render(){
   const r=result,f=r.plans[choice]
   if(!f){
-    message(r.partial?'Temps de calcul écoulé':'Tirage bloqué',r.partial?'Aucune solution trouvée dans le délai.':'Aucun ordre ne permet de finir ce tirage, même avec une rotation horaire d’une seule pièce. Vérifie la saisie ou envisage une relance.')
+    message(r.partial?'Temps de calcul écoulé':'Tirage bloqué',r.partial?'Aucune solution trouvée dans le délai.':'Aucun ordre ne permet de poser toutes les pièces dans leur orientation actuelle. Vérifie la grille et les formes détectées.')
     updateStats()
     return
   }
   const p=f.path[index],hand=current.hand.slice()
   for(const prev of f.path.slice(0,index))hand[prev.i]=null
   draw(index?f.path[index-1].b:current.b,hand,p)
-  const warning=r.rotation==null?'':'<div class="notice"><b>Bonus nécessaire</b> · Tirage impossible tel quel. Si le jeu le permet, tourne la pièce '+(r.rotation+1)+' de 90° vers la droite avant de suivre ce plan.</div>'
-  $('advice').innerHTML=warning+Advice.explain(p,f.info)+Advice.steps(f.path,index)
+  $('advice').innerHTML=Advice.explain(p,f.info)+Advice.steps(f.path,index)
   $('advice').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{index=+btn.dataset.step;render()})
   $('forecast').hidden=false
   $('forecast').innerHTML=Advice.forecast(r,f,choice)

@@ -14,12 +14,15 @@ const server=require('node:http').createServer((req,res)=>{
  page.setDefaultTimeout(5000)
  page.on('pageerror',console.log)
  await page.goto('http://127.0.0.1:'+server.address().port)
- await page.waitForSelector('.step')
+ await page.getByText('Tirage bloqué',{exact:true}).waitFor()
  await page.evaluate(()=>{
    const c=document.createElement('canvas'),s=document.querySelector('#screen')
    c.width=s.width;c.height=s.height
    const ctx=c.getContext('2d')
    ctx.drawImage(s,0,0)
+   // Remove the block at row 6, column 5 for a playable frame.
+   ctx.fillStyle='#153aa1'
+   ctx.fillRect(346,620,58,58)
    window.feed=c.captureStream(10)
    navigator.mediaDevices.getDisplayMedia=async()=>feed
    const start=ctx.getImageData(0,0,c.width,c.height)

@@ -6,7 +6,7 @@ Assistant stratégique local pour le jeu de la capture `image.png`. Il ne clique
 
 1. Extrais le ZIP entièrement. Dans l’archive portable, double-clique sur **BlocPilot.exe**. Dans le ZIP du dépôt GitHub, double-clique sur **Lancer BlocPilot.cmd**. Le lanceur du dépôt télécharge Electron 42.11.18 depuis GitHub la première fois, vérifie son empreinte SHA-256 puis le conserve dans ton dossier local d’applications.
 2. La fenêtre affiche d’abord un exemple. Clique sur **Choisir la fenêtre du jeu**, sélectionne le jeu et vérifie que le voyant **Direct** apparaît. Garde le plateau et les pièces visibles dans cette fenêtre. Si tu joues dans un navigateur, laisse l’onglet du jeu actif dans la fenêtre choisie.
-3. La pièce à prendre est encadrée en jaune. Pose-la toi-même sur les cases vertes marquées d’un point. La colonne de gauche indique aussi la ligne L et la colonne C, comptées à partir de 1 en haut à gauche. Si une rotation s’impose, lis le message de bonus avant de jouer.
+3. La pièce à prendre est encadrée en jaune. Pose-la toi-même sur les cases vertes marquées d’un point. La colonne de gauche indique aussi la ligne L et la colonne C, comptées à partir de 1 en haut à gauche. Chaque pièce garde exactement l’orientation affichée dans le bac.
 4. Le conseil se met à jour dès que la nouvelle position est stable. Si la lecture semble incorrecte, attends la fin de l’animation. Clique sur **Confirmer la position** seulement si la capture correspond au jeu. **Arrêter** coupe la capture et le calcul. **Reprendre** permet de choisir à nouveau la fenêtre en mode direct.
 
 La case **Toujours au premier plan** maintient le panneau visible pendant que tu joues. **Mémoriser ce tirage** ajoute un tirage complet à l’historique local de cette application. Confirme seulement des tirages réels. L’historique de la version navigateur est indépendant. La version navigateur ci-dessous permet aussi de corriger les cases manuellement et de comparer les variantes.
@@ -31,13 +31,7 @@ Ouvre ensuite `http://127.0.0.1:8765/BlocPilot.html`. Sur Windows, la commande P
 
 ## Exemple fourni
 
-La capture montre 9 × 9 cases et trois formes. La troisième est assombrie. Aucune séquence ne permet de finir le tirage en conservant toutes les orientations. Si le bonus permet de tourner **uniquement la deuxième pièce**, la recherche trouve 71 séquences complètes après cette rotation.
-
-1. Barre de quatre verticale en colonne 6, lignes 3 à 6. La ligne 3 et la colonne 6 disparaissent ensemble.
-2. Angle turquoise sur la ligne 3, colonnes 2 à 4, avec la quatrième case en ligne 4, colonne 4.
-3. Barre de cinq horizontale sur la ligne 3, colonnes 5 à 9.
-
-Vérifie le fonctionnement du bonus avant de le dépenser. Une rotation ou une relance peut déclencher une demande de confirmation du nouvel état.
+Sur la capture 9 × 9 fournie, la barre horizontale de cinq cases reste bloquée dans tous les ordres. Les deux autres pièces peuvent être posées ensemble, mais aucune de leurs positions ne libère cinq cases consécutives sur une ligne. Le panneau affiche donc **Tirage bloqué** dès le lancement sur cet exemple. Choisis la fenêtre de ta partie pour passer en direct.
 
 ## Hypothèses et limites
 
@@ -48,9 +42,9 @@ Vérifie le fonctionnement du bonus avant de le dépenser. Une rotation ou une r
 
 ## Stratégie et apprentissage
 
-Le moteur essaie les ordres et les coordonnées des pièces actuelles, y compris les pièces impossibles à placer au départ mais libérées par une suppression. Il compare uniquement les séquences complètes. Après un échec exhaustif, il essaie séparément une rotation horaire de 90° d’une pièce. Les autres bonus restent hors modèle.
+Le moteur essaie les ordres et les coordonnées des pièces actuelles, y compris les pièces impossibles à placer au départ mais libérées par une suppression. Il compare uniquement les séquences complètes. Chaque orientation correspond à une forme distincte, y compris dans les tirages simulés.
 
-Un premier tri privilégie les cases libres, les grands espaces, les lignes presque remplies et les suppressions multiples. Jusqu’à 80 fins de tour distinctes sont évaluées en détail selon la fragmentation, les petites poches libres et le nombre de placements sur un catalogue initial de 58 formes et orientations, enrichi des observations. Ce catalogue est hypothétique. Les sept meilleures positions au maximum sont comparées sur les mêmes scénarios pour deux tirages supplémentaires, par recherche en faisceau de largeur six. Le temps cible est de 2,5 s pour la recherche normale et 0,7 s par rotation. Le calcul se déroule dans un Web Worker. La recherche du tirage actuel signale toute interruption par la limite de temps. La projection future est approximative et peut manquer des solutions.
+Un premier tri privilégie les cases libres, les grands espaces, les lignes presque remplies et les suppressions multiples. Jusqu’à 80 fins de tour distinctes sont évaluées en détail selon la fragmentation, les petites poches libres et le nombre de placements sur un catalogue initial de 58 formes et orientations, enrichi des observations. Ce catalogue est hypothétique. Les sept meilleures positions au maximum sont comparées sur les mêmes scénarios pour deux tirages supplémentaires, par recherche en faisceau de largeur six. Le temps cible est de 2,5 s par recherche. Le calcul se déroule dans un Web Worker. La recherche du tirage actuel signale toute interruption par la limite de temps. La projection future est approximative et peut manquer des solutions.
 
 Dans **Tirages observés**, confirme une fois chaque nouveau tirage réel et complet. Tu peux indiquer ensuite son résultat ou annuler une saisie. Les fréquences comptent la présence d’une forme au moins une fois par tirage. Les intervalles de Wilson à 95 % sont indicatifs si les tirages dépendent les uns des autres. Une prévision simple vérifie si la forme historiquement la plus fréquente apparaît dans le tirage suivant confirmé.
 

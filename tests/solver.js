@@ -1,11 +1,17 @@
 const sample={b:[506,488,479,406,22,23,375,375,247],hand:['111/001','1111','11111']}
 assert.equal(Strategy.solve(sample).leaves,0)
-const rescue={...sample,hand:sample.hand.with(1,'1/1/1/1')}
-const win=Strategy.solve(rescue)
-assert.equal(win.leaves,71)
-assert.equal(win.plans[0].path[0].lines,2)
+// Free one square in row 6. Every plan must retain the original tray shapes.
+const playable={...sample,b:sample.b.with(5,7)}
+const win=Strategy.solve(playable)
+assert.equal(win.leaves,12)
 assert.equal(win.trials,8)
-assert.equal(Strategy.solve({...sample,hand:sample.hand.with(2,'1/1/1/1/1')}).leaves,48)
+for(const plan of win.plans){
+  assert.deepEqual(plan.path.map(p=>p.i).sort(),[0,1,2])
+  for(const p of plan.path)assert.equal(p.s,sample.hand[p.i])
+}
+// An upright bar is legal only when it was actually drawn upright.
+const vertical={...sample,hand:sample.hand.with(1,'1/1/1/1')}
+assert.equal(Strategy.solve(vertical).leaves,71)
 assert.equal(Strategy.solve({...sample,b:Array(9).fill(0),budget:0}).partial,true)
 const hist=Array.from({length:18},()=>({...sample,n:9,fill:.6}))
 assert.equal(Model.stats(hist)[0].p,1)

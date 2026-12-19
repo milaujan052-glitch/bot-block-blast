@@ -8,7 +8,6 @@ let paused = false
 let worker = null
 let move = null
 let previous = null
-let rotated = null
 let historyList = []
 try {
   const saved = JSON.parse(localStorage.getItem('blocpilot-hands') || '[]')
@@ -89,20 +88,18 @@ function clearAdvice(title, detail = '') {
   el('status').textContent = paused ? 'Arrêté' : 'Analyse'
   el('move').textContent = title
   el('detail').textContent = detail
-  el('detail').className = ''
   if (lastFrame) paint(lastFrame)
 }
 
 function suggest(result) {
   const plan = result.plans[0]
   if (!plan) {
-    clearAdvice(result.partial ? 'Calcul limité' : 'Tirage bloqué', 'Aucune séquence complète trouvée. Vérifie les pièces et les bonus.')
+    el('status').textContent = 'Résultat'
+    el('move').textContent = result.partial ? 'Calcul limité' : 'Tirage bloqué'
+    el('detail').textContent = result.partial
+      ? 'Aucune solution trouvée dans le délai.'
+      : 'Aucun ordre ne permet de poser toutes les pièces telles quelles. Vérifie la capture.'
     return
-  }
-  if (result.rotation != null) {
-    const hand = previous.hand.slice()
-    hand[result.rotation] = Rules.rotations(hand[result.rotation])[1]
-    rotated = {b: previous.b, hand}
   }
   move = plan.path[0]
   const shape = Rules.shape(move.s)
@@ -110,23 +107,17 @@ function suggest(result) {
   el('status').textContent = 'Pièce '+(move.i+1)+' · '+['gauche','milieu','droite'][move.i]
   el('move').textContent = 'L'+span(move.y,shape.h)+' · C'+span(move.x,shape.w)
   showShape(move.s)
-  if (result.rotation != null) {
-    el('detail').className = 'bonus'
-    el('detail').textContent = 'Bonus requis avant la pose. Tourne la pièce '+(result.rotation+1)+' de 90° vers la droite si possible.'
-  } else {
-    const rows = Rules.count[move.rows]
-    const cols = Rules.count[move.cols]
-    const cleared = [rows && rows+' ligne'+(rows>1?'s':''), cols && cols+' colonne'+(cols>1?'s':'')].filter(Boolean)
-    el('detail').textContent = move.lines ? 'Efface '+cleared.join(' et ')+'.' :
-      'Pose la forme sur les cases vertes.'
-  }
+  const rows = Rules.count[move.rows]
+  const cols = Rules.count[move.cols]
+  const cleared = [rows && rows+' ligne'+(rows>1?'s':''), cols && cols+' colonne'+(cols>1?'s':'')].filter(Boolean)
+  el('detail').textContent = move.lines ? 'Efface '+cleared.join(' et ')+'.' :
+    'Pose la forme sur les cases vertes.'
   paint(lastFrame)
 }
 
 function analyze(frame) {
   clearAdvice('Calcul en cours…')
   previous = frame
-  rotated = null
   if (source !== 'Exemple' && frame.hand.every(Boolean)) {
     const recorded = historyList.at(-1)?.key === JSON.stringify([frame.b, frame.hand])
     el('remember').hidden = false
@@ -157,7 +148,7 @@ function accept(frame) {
   }
   paint(frame)
   if (++repeats !== threshold) return
-  const consistent = Rules.consistent(previous, frame) || (rotated && Rules.consistent(rotated, frame))
+  const consistent = Rules.consistent(previous, frame)
   if (frame.doubts.length || !consistent) {
     const reason = frame.doubts.length ? 'Lecture incertaine · '+frame.doubts.join(', ') : 'Plusieurs changements détectés. Vérifie la capture.'
     clearAdvice('À vérifier', reason)
@@ -196,7 +187,7 @@ function start(mode) {
   generation++
   Capture.stop()
   source = mode
-  rotated = previous = lastFrame = null
+  previous = lastFrame = null
   stableKey = ''
   paused = false
   setMode()
