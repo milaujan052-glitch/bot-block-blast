@@ -2,7 +2,18 @@
 
 Assistant stratégique local pour le jeu de la capture `image.png`. Il ne clique jamais dans le jeu. Il analyse des images, explique un plan et te laisse jouer.
 
-## Démarrer
+## Application Windows 10 et 11 x64
+
+1. Extrais le ZIP entièrement. Dans l’archive portable, double-clique sur **BlocPilot.exe**. Dans le ZIP du dépôt GitHub, double-clique sur **Lancer BlocPilot.cmd**. Le lanceur du dépôt télécharge Electron 42.11.18 depuis GitHub la première fois, vérifie son empreinte SHA-256 puis le conserve dans ton dossier local d’applications.
+2. La fenêtre affiche d’abord un exemple. Clique sur **Choisir la fenêtre du jeu**, sélectionne le jeu et vérifie que le voyant **Direct** apparaît. Garde le plateau et les pièces visibles dans cette fenêtre. Si tu joues dans un navigateur, laisse l’onglet du jeu actif dans la fenêtre choisie.
+3. La pièce à prendre est encadrée en jaune. Pose-la toi-même sur les cases vertes marquées d’un point. La colonne de gauche indique aussi la ligne L et la colonne C, comptées à partir de 1 en haut à gauche. Si une rotation s’impose, lis le message de bonus avant de jouer.
+4. Le conseil se met à jour dès que la nouvelle position est stable. Si la lecture semble incorrecte, attends la fin de l’animation. Clique sur **Confirmer la position** seulement si la capture correspond au jeu. **Arrêter** coupe la capture et le calcul. **Reprendre** permet de choisir à nouveau la fenêtre en mode direct.
+
+La case **Toujours au premier plan** maintient le panneau visible pendant que tu joues. **Mémoriser ce tirage** ajoute un tirage complet à l’historique local de cette application. Confirme seulement des tirages réels. L’historique de la version navigateur est indépendant. La version navigateur ci-dessous permet aussi de corriger les cases manuellement et de comparer les variantes.
+
+Pour reconstruire le ZIP portable, utilise Python 3.11 ou supérieur et la commande `python3 desktop/package_windows.py`. Le test de bureau utilise Playwright et une session graphique. Définis la variable ELECTRON avec le chemin de l’exécutable Electron puis lance `node tests/desktop.cjs`.
+
+## Version navigateur
 
 1. Télécharge **BlocPilot.html**, puis ouvre-le dans Chrome ou Edge récent sur ordinateur. Ce fichier contient l’application et l’exemple. Aucune installation ni connexion à un serveur externe n’est nécessaire.
 2. Choisis **Observer l’écran** puis partage uniquement la fenêtre où le jeu apparaît en entier. Si tu joues sur téléphone, tu peux partager la fenêtre de recopie du téléphone sur l’ordinateur. Sinon, utilise **Importer** ou colle une capture avec Ctrl+V. Le partage d’écran est souvent indisponible sur mobile.

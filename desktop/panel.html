@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <title>BlocPilot</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <aside>
+    <header><span class="logo"><i></i><i></i><i></i><i></i></span>BlocPilot</header>
+    <label><input id="pin" type="checkbox" checked>Toujours au premier plan</label>
+    <button id="choose">Choisir la fenêtre du jeu</button>
+    <div id="advice" aria-live="polite">
+      <small id="status">Exemple</small>
+      <canvas hidden id="piece" width="210" height="120"></canvas>
+      <h2 id="move"></h2>
+      <p id="detail"></p>
+      <button id="remember" hidden>Mémoriser ce tirage</button>
+      <button id="confirm" hidden>Confirmer la position</button>
+    </div>
+    <button id="stop">■ &nbsp; ARRÊTER</button>
+    <div class="row"><button id="image">Importer</button><button id="sample">Exemple</button></div>
+  </aside>
+  <main>
+    <div class="row"><strong>Prochain coup</strong><span id="mode">Exemple</span></div>
+    <section><canvas id="preview"></canvas></section>
+    <footer><i></i>Cases à remplir <i></i>Pièce à prendre</footer>
+  </main>
+  <dialog>
+    <div class="row"><strong>Fenêtre du jeu</strong><button id="close">Annuler</button></div>
+    <p>Choisis la fenêtre qui contient le plateau et les pièces.</p>
+    <div id="sources"></div>
+    <button id="refresh">Actualiser la liste</button>
+  </dialog>
+  <canvas id="screen" hidden></canvas>
+  <video hidden muted playsinline></video>
+  <input id="file" type="file" accept="image/*" hidden>
+  <script src="../src/rules.js"></script>
+  <script src="../src/vision.js"></script>
+  <script src="../src/capture.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
