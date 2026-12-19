@@ -1,0 +1,62 @@
+# BlocPilot
+
+Assistant stratégique local pour le jeu de la capture `image.png`. Il ne clique jamais dans le jeu. Il analyse des images, explique un plan et te laisse jouer.
+
+## Démarrer
+
+1. Télécharge **BlocPilot.html**, puis ouvre-le dans Chrome ou Edge récent sur ordinateur. Ce fichier contient l’application et l’exemple. Aucune installation ni connexion à un serveur externe n’est nécessaire.
+2. Choisis **Observer l’écran** puis partage uniquement la fenêtre où le jeu apparaît en entier. Si tu joues sur téléphone, tu peux partager la fenêtre de recopie du téléphone sur l’ordinateur. Sinon, utilise **Importer** ou colle une capture avec Ctrl+V. Le partage d’écran est souvent indisponible sur mobile.
+3. Vérifie la grille et les trois formes avec **Aperçu**. En cas d’erreur, **Modifier** arrête le direct et permet de redessiner chaque forme dans un carré 5 × 5. Laisse vide le carré d’une pièce déjà posée. Clique sur **Analyser la position**. Relance le partage pour revenir au direct.
+4. Pose toi-même la pièce indiquée sur les cases vertes. Les contours jaunes signalent les lignes et colonnes qui vont disparaître. Les coordonnées commencent à 1 en haut à gauche et indiquent le coin du rectangle contenant la forme. Un clic sur une étape affiche la position simulée avant le coup correspondant. Le menu de projection compare les variantes.
+5. **Fenêtre flottante** ouvre une vue compacte au premier plan quand le navigateur le permet. **ARRÊTER L'ANALYSE** termine le calcul et la capture. Reprendre le direct nécessite une nouvelle autorisation du navigateur.
+
+Si l’ouverture locale est bloquée, place le fichier seul dans un dossier et lance depuis ce dossier avec Python 3 installé
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1
+```
+
+Ouvre ensuite `http://127.0.0.1:8765/BlocPilot.html`. Sur Windows, la commande Python peut être `py`. Ctrl+C ferme le serveur.
+
+## Exemple fourni
+
+La capture montre 9 × 9 cases et trois formes. La troisième est assombrie. Aucune séquence ne permet de finir le tirage en conservant toutes les orientations. Si le bonus permet de tourner **uniquement la deuxième pièce**, la recherche trouve 71 séquences complètes après cette rotation.
+
+1. Barre de quatre verticale en colonne 6, lignes 3 à 6. La ligne 3 et la colonne 6 disparaissent ensemble.
+2. Angle turquoise sur la ligne 3, colonnes 2 à 4, avec la quatrième case en ligne 4, colonne 4.
+3. Barre de cinq horizontale sur la ligne 3, colonnes 5 à 9.
+
+Vérifie le fonctionnement du bonus avant de le dépenser. Une rotation ou une relance peut déclencher une demande de confirmation du nouvel état.
+
+## Hypothèses et limites
+
+- Le simulateur considère les cases avec gemmes comme occupées. Il suppose que les lignes et colonnes pleines disparaissent simultanément, sans gravité, sans effacement de région et sans autre effet. Les objectifs de niveau, la valeur des gemmes, les points, le coût des bonus et les séries ne sont pas déductibles d’une seule capture. Les poids stratégiques ne représentent pas des points du jeu.
+- La reconnaissance est calibrée sur le cadre bleu marine, les couleurs des cases et la position relative du bac de la capture fournie. Elle estime le pas entre les cases pour des grilles de 6 à 10. Seule la grille de 9 a été vérifiée sur une image réelle. Une autre présentation, une animation, la compression, une grille masquée ou un fond différent peuvent empêcher ou fausser la lecture. Une pièce très sombre peut être confondue avec un emplacement vide. Vérifie le résultat avant de jouer.
+- Le direct échantillonne environ trois images par seconde. Il attend trois lectures stables et contrôle les transitions. Les onglets en arrière-plan peuvent être ralentis. Après plusieurs coups rapides, vérifie la position proposée. Le bouton de confirmation ne modifie rien dans le jeu.
+- Les images restent en mémoire dans le navigateur. L’exemple fait partie du fichier. Seuls les tirages que tu confirmes, les positions associées et les résultats que tu renseignes sont conservés localement, dans la limite de 500 entrées. Le stockage des fichiers locaux dépend du navigateur. Les modes privés ou un déplacement du fichier peuvent limiter sa persistance.
+
+## Stratégie et apprentissage
+
+Le moteur essaie les ordres et les coordonnées des pièces actuelles, y compris les pièces impossibles à placer au départ mais libérées par une suppression. Il compare uniquement les séquences complètes. Après un échec exhaustif, il essaie séparément une rotation horaire de 90° d’une pièce. Les autres bonus restent hors modèle.
+
+Un premier tri privilégie les cases libres, les grands espaces, les lignes presque remplies et les suppressions multiples. Jusqu’à 80 fins de tour distinctes sont évaluées en détail selon la fragmentation, les petites poches libres et le nombre de placements sur un catalogue initial de 58 formes et orientations, enrichi des observations. Ce catalogue est hypothétique. Les sept meilleures positions au maximum sont comparées sur les mêmes scénarios pour deux tirages supplémentaires, par recherche en faisceau de largeur six. Le temps cible est de 2,5 s pour la recherche normale et 0,7 s par rotation. Le calcul se déroule dans un Web Worker. La recherche du tirage actuel signale toute interruption par la limite de temps. La projection future est approximative et peut manquer des solutions.
+
+Dans **Tirages observés**, confirme une fois chaque nouveau tirage réel et complet. Tu peux indiquer ensuite son résultat ou annuler une saisie. Les fréquences comptent la présence d’une forme au moins une fois par tirage. Les intervalles de Wilson à 95 % sont indicatifs si les tirages dépendent les uns des autres. Une prévision simple vérifie si la forme historiquement la plus fréquente apparaît dans le tirage suivant confirmé.
+
+Avant 12 tirages comparables, huit scénarios fixes éprouvent les plans. Ensuite, le moteur rejoue jusqu’à 16 paires de tirages de l’historique de même taille de grille, en privilégiant les taux d’occupation proches à 12 points près si au moins 16 observations conviennent. Il conserve les trois pièces ensemble. Les tirages filtrés peuvent provenir de parties différentes. Aucun générateur uniforme ni système de sac n’est supposé. L’historique adapte les scénarios, les coefficients de stratégie restent fixes. Un blocage simulé ne constitue pas une probabilité de défaite.
+
+## Développement
+
+- `src/rules.js` contient les masques de lignes et le simulateur. `model.js`, `strategy.js` et `worker.js` assurent l’estimation et la recherche.
+- `src/capture.js` gère les sources. `vision.js` localise le cadre, lit les cases et reconstruit les pièces.
+- `src/advice.js`, `app.js`, `editor.js`, `index.html` et `style.css` forment l’interface.
+- `build.py` assemble le fichier autonome avec la bibliothèque standard de Python 3. Lancer les commandes à la racine du dépôt. Les tests utilisent Node 22 ou plus récent, Python avec Pillow pour les images, Playwright pour Node et Chromium pour le navigateur. Définir la variable CHROMIUM si le navigateur est installé ailleurs que dans /usr/bin/chromium.
+
+```sh
+python3 build.py
+node tests/run.cjs
+node tests/ui.cjs
+node tests/stream.cjs
+```
+
+Les tests comparent le simulateur à un modèle matriciel indépendant, examinent des parties simulées et vérifient la capture à cinq échelles. Les tests navigateur servent le fichier localement. Un flux vidéo de test remplace le sélecteur de fenêtre du système.

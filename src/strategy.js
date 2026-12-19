@@ -1,0 +1,152 @@
+const Strategy=(()=>{
+  const {count,occupied,placements,play,fits,catalog}=Rules
+  // Cheap evaluation for every leaf. Exposed edges measure fragmentation.
+  function quick(b){
+    const n=b.length,full=(1<<n)-1
+    let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full
+    for(let i=0;i<n;i++){
+      const r=b[i],free=full^r
+      blocks+=count[r]
+      edges+=count[(r^(r>>1))&(full>>1)]+(i?count[r^b[i-1]]:0)
+      near+=count[r]===n-1?2:count[r]===n-2?1:0
+      const a=free&(free>>1)&(free>>2)
+      if(i>=2)space+=count[a&pairs]
+      pairs=prev&a
+      prev=a
+    }
+    for(let x=0;x<n;x++){
+      let total=0
+      for(let y=0;y<n;y++)total+=(b[y]>>x)&1
+      near+=total===n-1?2:total===n-2?1:0
+    }
+    return -blocks*1.35-edges*.65+near*1.15+Math.min(space,6)*2
+  }
+  function regions(b){
+    const n=b.length,a=b.slice(),sizes=[]
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+      if(a[y]&(1<<x))continue
+      const q=[y*n+x]
+      a[y]|=1<<x
+      function add(i,j){
+        if(i>=0&&i<n&&j>=0&&j<n&&!(a[j]&(1<<i))){
+          a[j]|=1<<i
+          q.push(j*n+i)
+        }
+      }
+      for(const v of q){
+        const i=v%n,j=Math.floor(v/n)
+        add(i-1,j);add(i+1,j);add(i,j-1);add(i,j+1)
+      }
+      sizes.push(q.length)
+    }
+    return sizes
+  }
+  function detail(b,library){
+    const holes=regions(b)
+    let diversity=0,mobility=0,large=0
+    for(const s of library){
+      let k=0
+      for(const p of placements(b.length,s))if(fits(b,p))k++
+      if(k)diversity++
+      if(s==='111/111/111')large=k
+      mobility+=Math.log1p(k)
+    }
+    const penalty=holes.reduce((v,k)=>v+(k===1?6:k===2?3:k===3?1.5:0),0)
+    return {diversity,large,free:b.length*b.length-occupied(b),holes,
+      score:quick(b)+diversity*1.5+mobility*.32-penalty}
+  }
+  function moves(b,hand){
+    return hand.map((s,i)=>s?placements(b.length,s).map(p=>({...p,i})):[])
+  }
+  // Keep the best distinct successor states at the same depth.
+  function keep(list,item,width){
+    if(list.length===width&&list.at(-1).value<=item.value)return
+    // A board with a different unused piece is a different search state.
+    const key=(item.used??0)+':'+item.b.join()
+    const j=list.findIndex(v=>v.key===key)
+    if(j>=0){
+      if(list[j].value>=item.value)return
+      list.splice(j,1)
+    }
+    item.key=key
+    let k=list.length
+    while(k&&list[k-1].value<item.value)k--
+    list.splice(k,0,item)
+    if(list.length>width)list.pop()
+  }
+  const reward=l=>l*3+l*l*2
+  function future(b,hand){
+    const options=moves(b,hand)
+    let beam=[{b,used:0,bonus:0}]
+    for(let d=0;d<3;d++){
+      const next=[]
+      for(const node of beam)for(let i=0;i<3;i++)if(!(node.used&(1<<i))){
+        for(const p of options[i]){
+          const r=play(node.b,p)
+          if(!r)continue
+          const bonus=node.bonus+reward(r.lines)
+          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},6)
+        }
+      }
+      if(!next.length)return null
+      beam=next
+    }
+    return beam[0]
+  }
+  function solve({b,hand,history=[],budget=2500}){
+    const begin=performance.now(),deadline=begin+budget
+    const options=moves(b,hand),depth=hand.filter(Boolean).length
+    const hist=Model.pool(history,b),scenarios=Model.scenarios(hist)
+    const library=[...new Set([...catalog,...hist.flatMap(h=>h.hand),...hand.filter(Boolean)])]
+    let leaves=0,nodes=0,partial=false
+    const best=[],path=[]
+    function walk(board,used,bonus){
+      if(path.length===depth){
+        leaves++
+        const value=quick(board)+bonus
+        if(best.length<80||value>best.at(-1).value)
+          keep(best,{b:board,value,bonus,path:path.slice()},80)
+        return
+      }
+      for(let i=0;i<hand.length;i++)if(!(used&(1<<i))){
+        for(const p of options[i]){
+          if(++nodes%2048===0&&performance.now()>begin+budget*.62){partial=true;return}
+          const r=play(board,p)
+          if(!r)continue
+          path.push({s:p.s,i:p.i,x:p.x,y:p.y,...r})
+          walk(r.b,used|(1<<i),bonus+reward(r.lines))
+          path.pop()
+          if(partial)return
+        }
+      }
+    }
+    if(depth)walk(b,0,0)
+    const finalists=best.map(v=>{
+      const info=detail(v.b,library)
+      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0}
+    }).sort((a,b)=>b.value-a.value).slice(0,7)
+    // All finalists face the same scenarios. Discard incomplete comparisons.
+    let trials=0
+    if(finalists.length)for(const [a,c] of scenarios){
+      const run=[]
+      for(const f of finalists){
+        if(performance.now()>deadline)break
+        const first=future(f.b,a)
+        const second=first&&future(first.b,c)
+        run.push({fail:!first,later:!!first&&!second,quality:second?second.value:0})
+      }
+      if(run.length!==finalists.length)break
+      trials++
+      run.forEach((v,i)=>{
+        const f=finalists[i]
+        f.fail+=+v.fail;f.later+=+v.later;f.quality+=v.quality
+      })
+    }
+    for(const f of finalists)if(trials)
+      f.value+=(f.quality*.18-f.fail*350-f.later*140)/trials
+    finalists.sort((a,b)=>b.value-a.value)
+    return {plans:finalists.slice(0,3),leaves,partial,trials,depth,library:library.length,
+      observed:hist.length,ms:Math.round(performance.now()-begin)}
+  }
+  return {solve,regions,detail}
+})()

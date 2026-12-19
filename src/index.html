@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1018">
+<title>BlocPilot · Assistant stratégique</title>
+<style>/*STYLE*/</style>
+<body>
+<header><div class="row wrap">
+  <h1><svg viewBox="0 0 34 34" width="32" fill="currentColor"><rect width="15" height="15" rx="4"/><rect y="18" width="15" height="15" rx="4"/><rect x="18" y="18" width="15" height="15" rx="4"/><rect x="19" width="13" height="13" rx="4" opacity=".4"/></svg>BlocPilot</h1>
+  <div id="state" role="status">Initialisation</div>
+  <button id="stop" class="danger">■ &nbsp; ARRÊTER L'ANALYSE</button>
+</div></header>
+<main class="wrap">
+<div class="toolbar row">
+  <button id="live" class="primary"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4M7 21h10"/></svg>Observer l’écran</button>
+  <button id="import"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg>Importer</button>
+  <input type="file" id="file" accept="image/*" hidden>
+  <button id="example">Exemple</button>
+  <button id="pin" hidden>Fenêtre flottante</button>
+  <button id="view">Aperçu</button>
+</div>
+<div class="layout">
+<section class="panel" id="left">
+  <div class="row"><h2>Plateau</h2><span id="size"></span><button id="edit" class="link">Modifier</button></div>
+  <div id="board"></div>
+  <div class="legend"><span>Occupée</span><span>À poser</span><span>Effacement</span></div>
+  <div class="row" id="hand"></div>
+</section>
+<div class="side">
+  <section class="panel" id="advice" aria-live="polite"></section>
+  <section class="panel" id="forecast"></section>
+</div>
+</div>
+<details class="panel" id="learn"><summary>Tirages observés <span id="num"></span></summary>
+<p>Confirme uniquement les nouveaux tirages réels après vérification. Les exemples et simulations restent hors de l’historique.</p>
+<div class="row"><button id="save">Confirmer ce tirage</button><button id="undo">Annuler le dernier</button></div>
+<div id="outcomes" hidden>
+<p>Résultat du dernier tirage confirmé</p>
+<div class="row"><button id="won">Trois pièces posées</button><button id="lost">Blocage</button></div>
+</div>
+<div id="stats"></div></details>
+<footer>Analyse locale · Aucun clic dans le jeu · Aucune image envoyée</footer>
+</main>
+<dialog id="preview"><div class="row"><h2>Aperçu de la source</h2><button class="close">Fermer</button></div><canvas id="screen"></canvas></dialog>
+<dialog id="editor">
+  <div class="row"><h2>Saisie manuelle</h2><button class="close">Annuler</button></div>
+  <p>Touche les cases pour les remplir ou les vider. Laisse vide l’emplacement d’une pièce déjà jouée.</p>
+  <div class="row"><select id="dimension" aria-label="Taille"></select><button id="clear">Vider la grille</button></div>
+  <div id="matrix"></div><div class="row" id="draw"></div>
+  <p id="error"></p><button class="primary" id="apply">Analyser la position</button>
+</dialog>
+<video hidden muted playsinline></video>
+<script id="core" type="text/plain">/*CORE*/</script>
+<script id="engine" type="text/plain">/*ENGINE*/</script>
+<script>/*MAIN*/</script>
+</body></html>
