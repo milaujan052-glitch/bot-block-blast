@@ -26,7 +26,7 @@ def build(archive, output):
             with source.open(name) as src, target.open('BlocPilot/' + destination, 'w') as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
         scripts = ['rules', 'model', 'profile', 'strategy', 'worker', 'vision', 'capture']
-        files = ['image.png'] + [f'src/{name}.js' for name in scripts]
+        files = ['image.png','travel-example.png'] + [f'src/{name}.js' for name in scripts]
         files += ['desktop/' + name for name in [
             'main.cjs', 'preload.cjs', 'panel.html', 'panel.js', 'panel.css', 'search.js',
             'automation.js', 'drag.cjs', 'windows.cjs', 'vendor/koffi.node',

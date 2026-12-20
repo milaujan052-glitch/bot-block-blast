@@ -133,7 +133,7 @@ function createDrag(driver) {
       const before = driver.snapshot(rect)
       let frame
       try {
-        frame = Vision.read(before)
+        frame = Vision.read(before,position.decor)
         if (frame.doubts.length) throw Error('Windows · vérifie '+frame.doubts.slice(0,3).join(', ')+'.')
         if (!samePosition(frame, position)) {
           if (frame.b.join() !== position.b.join()) throw Error('Le plateau a changé.')

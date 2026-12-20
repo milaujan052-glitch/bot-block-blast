@@ -19,6 +19,11 @@ async function test() {
     page.on('pageerror', console.error)
     await page.getByText('Tirage bloqué',{exact:true}).waitFor()
     assert.equal(await page.isVisible('#piece'),false)
+    await page.selectOption('#decor','travel')
+    await page.waitForFunction(()=>lastFrame?.decor==='travel' && !!move)
+    assert.deepEqual(await page.evaluate(()=>lastFrame.hand),['111/001/001','111/111/111','111'])
+    await page.selectOption('#decor','classic')
+    await page.getByText('Tirage bloqué',{exact:true}).waitFor()
     if (process.env.PREVIEW) await page.screenshot({path:process.env.PREVIEW})
     const panel = await app.browserWindow(page)
     for (const expected of [false, true]) {

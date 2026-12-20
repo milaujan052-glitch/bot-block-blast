@@ -45,6 +45,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     }
     const id = session
     const position = {b:frame.b, hand:frame.hand}
+    if(frame.decor)position.decor=frame.decor
     const key = JSON.stringify(position)
     if (key !== lastPosition) failures = 0
     lastPosition = key

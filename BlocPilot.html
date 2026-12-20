@@ -781,7 +781,79 @@ const Vision=((Rules)=>{
     })
     return {hand,slots,doubts:[...new Set(doubts)],end}
   }
-  function read(img){
+  function travel({data,width,height}){
+    const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
+    const backdrop=i=>Math.abs(data[i]-30)<18 && Math.abs(data[i+1]-71)<19 && Math.abs(data[i+2]-127)<23
+    const dark=i=>data[i]<60 && data[i+1]<59 && data[i+2]<100
+    // Find a long run between blue margins. Require a square with the
+    // repeated dark intersections of the eight-by-eight grid.
+    let g
+    for(let y=2;y<height && !g;y+=3){
+      let left=-1
+      for(let x=1;x<width;x++){
+        if(backdrop(pixel(x,y))){
+          if(left<0)continue
+          const size=x-left
+          if(size>=125 && size<height && dark(pixel(left+size*.5,y))){
+            const mid=Math.floor(left+size*.5)
+            let top=y
+            while(top>0 && !backdrop(pixel(mid,top-1)))top--
+            if(top+size*1.45<height && y-top<size){
+              const step=size*.988/8, gx=left+size*.006, gy=top+size*.006
+              let hits=0
+              for(let j=1;j<8;j++)for(let k=1;k<8;k++){
+                const px=gx+k*step,py=gy+j*step,delta=Math.max(1,step*.03)
+                if([-delta,0,delta].some(d=>dark(pixel(px+d,py)) || dark(pixel(px,py+d))))hits++
+              }
+              if(hits>=44 && [.1,.5,.9].every(f=>backdrop(pixel(left+size*f,top+size*1.035)))){
+                g={l:left,top,size,x:gx,y:gy,step,n:8}
+                break
+              }
+            }
+          }
+          left=-1
+        }else if(left<0 && backdrop(pixel(x-1,y)))left=x
+      }
+    }
+    if(!g)throw Error('Block travel · montre la grille entière et les trois pièces.')
+    const b=Array(8).fill(0),doubts=[]
+    for(let row=0;row<8;row++)for(let col=0;col<8;col++){
+      let empty=0
+      for(const v of [.25,.5,.75])for(const u of [.25,.5,.75])
+        if(dark(pixel(g.x+(col+u)*g.step,g.y+(row+v)*g.step)))empty++
+      if(empty<=4)b[row]|=1<<col
+      if(empty>1 && empty<8)doubts.push('L'+(row+1)+' C'+(col+1))
+    }
+    if(b.includes(255)||b.reduce((a,r)=>a&r,255))doubts.push('effacement en cours')
+    const pitch=g.step*.45, cy=g.top+g.size*1.285
+    const slots=[.19,.5,.81].map(f=>({x:g.l+g.size*f,y:cy,pitch}))
+    const tile=i=>!backdrop(i) && Math.max(data[i],data[i+1],data[i+2])>100
+    const hand=slots.map((slot,i)=>{
+      let l=width,r=-1,t=height,bottom=-1
+      for(let y=Math.ceil(cy-2.65*pitch);y<=cy+2.65*pitch;y++)
+        for(let x=Math.ceil(slot.x-2.65*pitch);x<=slot.x+2.65*pitch;x++)
+          if(tile(pixel(x,y))){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);bottom=Math.max(bottom,y)}
+      if(r<0)return null
+      const w=(r-l+1)/pitch,h=(bottom-t+1)/pitch,cols=Math.round(w),rows=Math.round(h)
+      if(!cols||!rows||cols>5||rows>5||Math.abs(w-cols)>.27||Math.abs(h-rows)>.27){
+        doubts.push('pièce '+(i+1));return null
+      }
+      slot.x=(l+r)/2;slot.y=(t+bottom)/2
+      const mask=Array.from({length:rows},(_,j)=>Array.from({length:cols},(_,k)=>{
+        let count=0
+        for(const v of [.3,.5,.7])for(const u of [.3,.5,.7])
+          if(tile(pixel(l+(k+u)*(r-l+1)/cols,t+(j+v)*(bottom-t+1)/rows)))count++
+        if(count>1&&count<8)doubts.push('pièce '+(i+1))
+        return count>=5?'1':'0'
+      }).join('')).join('/')
+      try{if(connected(Rules.shape(mask)))return mask}catch{}
+      doubts.push('pièce '+(i+1));return null
+    })
+    if(!hand.some(Boolean))throw Error('Block travel · en attente des pièces.')
+    return {g,b,hand,slots,doubts,end:cy+g.size*.155,decor:'travel'}
+  }
+  function read(img,decor){
+    if(decor==='travel')return travel(img)
     const g=locate(img),a=board(img,g)
     let t=pieces(img,g)
     // Native desktop pixels and video frames may have different colour ranges.
@@ -805,7 +877,7 @@ if (typeof module !== 'undefined') module.exports = Vision
 const Capture=(()=>{
   const screen=document.querySelector('#screen'),video=document.querySelector('video')
   const ctx=screen.getContext('2d',{willReadFrequently:true})
-  let stream,timer,epoch=0
+  let stream,timer,epoch=0,decor
   function stop(){
     epoch++
     clearInterval(timer)
@@ -820,7 +892,7 @@ const Capture=(()=>{
     if(screen.width!==width||screen.height!==height){screen.width=width;screen.height=height}
     ctx.globalCompositeOperation='copy'
     ctx.drawImage(source,0,0,width,height)
-    return Vision.read(ctx.getImageData(0,0,width,height))
+    return Vision.read(ctx.getImageData(0,0,width,height),decor)
   }
   async function live(read,fail,end){
     stop()
@@ -852,7 +924,7 @@ const Capture=(()=>{
     }catch(e){if(id===epoch)fail(e.message)}
     finally{if(src.startsWith('blob:'))URL.revokeObjectURL(src)}
   }
-  return {stop,live,still}
+  return {stop,live,still,setDecor(value){decor=value}}
 })()
 
 const Advice=(()=>{

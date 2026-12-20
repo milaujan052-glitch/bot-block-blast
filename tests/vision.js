@@ -31,3 +31,16 @@ sys.stdout.buffer.write(a.tobytes())`],{maxBuffer:4000000})
  assert.deepEqual(result.hand,sample.hand)
  assert.deepEqual(result.doubts,[])
 }
+
+for(const width of [623,480,320]){
+ const height=Math.round(width*1245/623)
+ const data=exec('python3',['-c',`from PIL import Image
+import sys
+a=Image.open("travel-example.png").convert("RGBA").resize((${width},${height}))
+sys.stdout.buffer.write(a.tobytes())`],{maxBuffer:4000000})
+ const detected=Vision.read({width,height,data},'travel')
+ assert.equal(detected.g.n,8)
+ assert.deepEqual(detected.b,[63,39,7,7,1,0,0,0])
+ assert.deepEqual(detected.hand,['111/001/001','111/111/111','111'])
+ assert.deepEqual(detected.doubts,[])
+}

@@ -81,7 +81,7 @@ function paint(frame) {
   }
   const {g,end} = frame
   const side = g.size
-  const trayHeight = Math.round(side * .22)
+  const trayHeight = Math.round(side * (frame.decor==='travel' ? .31 : .22))
   const gap = Math.round(side * .025)
   const trayY = side + gap
   preview.width = side
@@ -90,7 +90,7 @@ function paint(frame) {
   view.drawImage(screen, g.l, end-trayHeight, side, trayHeight, 0, trayY, side, trayHeight)
   if (!move) return
   drawBlocks(view, move.s, g.x-g.l+move.x*g.step, g.y-g.top+move.y*g.step, g.step)
-  const center = [.215,.5,.785][move.i] * side
+  const center = frame.slots[move.i].x-g.l
   view.strokeStyle = '#ffd578'
   view.lineWidth = Math.max(2, side*.009)
   view.beginPath()
@@ -251,7 +251,7 @@ function start(mode) {
   if (mode === 'Direct') {
     Capture.live(accept, failure, stop)
   } else {
-    const url = mode === 'Image' ? URL.createObjectURL(imported) : '../image.png'
+    const url = mode === 'Image' ? URL.createObjectURL(imported) : (el('decor').value==='travel' ? '../travel-example.png' : '../image.png')
     Capture.still(url, accept, failure)
   }
 }
@@ -310,6 +310,14 @@ function rememberHand({b, hand}) {
 }
 el('remember').onclick = () => rememberHand(previous)
 el('confirm').onclick = () => analyze(lastFrame)
+el('decor').onchange = () => {
+  resetAutomatic()
+  Capture.setDecor(el('decor').value)
+  previous=lastFrame=null
+  stableKey=''
+  clearAdvice('Lecture en cours…')
+  if(!paused && source !== 'Direct')start(source)
+}
 el('choose').onclick = choose
 el('refresh').onclick = listSources
 el('close').onclick = () => dialog.close()

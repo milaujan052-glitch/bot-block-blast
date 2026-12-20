@@ -2,7 +2,7 @@
 const Capture=(()=>{
   const screen=document.querySelector('#screen'),video=document.querySelector('video')
   const ctx=screen.getContext('2d',{willReadFrequently:true})
-  let stream,timer,epoch=0
+  let stream,timer,epoch=0,decor
   function stop(){
     epoch++
     clearInterval(timer)
@@ -17,7 +17,7 @@ const Capture=(()=>{
     if(screen.width!==width||screen.height!==height){screen.width=width;screen.height=height}
     ctx.globalCompositeOperation='copy'
     ctx.drawImage(source,0,0,width,height)
-    return Vision.read(ctx.getImageData(0,0,width,height))
+    return Vision.read(ctx.getImageData(0,0,width,height),decor)
   }
   async function live(read,fail,end){
     stop()
@@ -49,5 +49,5 @@ const Capture=(()=>{
     }catch(e){if(id===epoch)fail(e.message)}
     finally{if(src.startsWith('blob:'))URL.revokeObjectURL(src)}
   }
-  return {stop,live,still}
+  return {stop,live,still,setDecor(value){decor=value}}
 })()
