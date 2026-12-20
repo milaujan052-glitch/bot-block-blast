@@ -1,0 +1,41 @@
+name: Entraîner BlocPilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Graine numérique facultative (laisser vide pour de nouvelles parties)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: entrainement-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Tester le simulateur
+        run: node --test tests/training.cjs
+      - name: Entraîner et vérifier le candidat
+        env:
+          SEED: ${{ inputs.seed }}
+        run: node training/train.cjs "$SEED"
+      - name: Enregistrer le bilan et le bot si le candidat est retenu
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlocPilot-entrainement-${{ github.run_number }}
+          path: resultats/
+          if-no-files-found: error
+          retention-days: 14
