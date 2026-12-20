@@ -11,7 +11,7 @@ const bounds = user.func('int GetWindowRect(uintptr_t, void *)')
 const root = user.func('uintptr_t GetAncestor(uintptr_t, uint32_t)')
 const windowAt = user.func('uintptr_t WindowFromPoint(int64_t)')
 const cursor = user.func('int GetCursorPos(void *)')
-const setCursor = user.func('int SetCursorPos(int, int)')
+const metric = user.func('int GetSystemMetrics(int)')
 const keyState = user.func('int16_t GetAsyncKeyState(int)')
 const sendInput = user.func('uint32_t SendInput(uint32_t, void *, int)')
 const getDC = user.func('uintptr_t GetDC(uintptr_t)')
@@ -59,10 +59,12 @@ function snapshot({left, top, width, height}) {
   }
 }
 
-function button(pressed) {
+function mouseInput(flags, dx=0, dy=0) {
   // INPUT on x64 has an 8-byte header and a 32-byte MOUSEINPUT.
   const input = Buffer.alloc(40)
-  input.writeUInt32LE(pressed ? 2 : 4, 20)
+  input.writeInt32LE(dx,8)
+  input.writeInt32LE(dy,12)
+  input.writeUInt32LE(flags,20)
   if (sendInput(1, input, input.length) !== 1) throw Error('Windows a refusé la commande souris.')
 }
 
@@ -85,7 +87,7 @@ function target(sourceId) {
   }
   rect()
   return {
-    rect, snapshot, button,
+    rect, snapshot, button: pressed => mouseInput(pressed ? 2 : 4),
     activate: () => activate(hwnd),
     active: () => foreground() === hwnd,
     held: () => keyState(1) < 0,
@@ -100,7 +102,14 @@ function target(sourceId) {
       return {x:p.readInt32LE(), y:p.readInt32LE(4)}
     },
     move({x,y}) {
-      if (!setCursor(x,y)) throw Error('Déplacement refusé.')
+      // Inject each drag sample into the Windows input stream. Map physical
+      // pixel centres to the virtual desktop, including negative origins.
+      const width=metric(78), height=metric(79)
+      const dx=Math.floor((x-metric(76)+.5)*65536/width)
+      const dy=Math.floor((y-metric(77)+.5)*65536/height)
+      if(!width || !height || dx<0 || dy<0 || dx>=65536 || dy>=65536)
+        throw Error('Trajet hors écran.')
+      mouseInput(0x8000 | 0x4000 | 0x2000 | 1,dx,dy)
     }
   }
 }

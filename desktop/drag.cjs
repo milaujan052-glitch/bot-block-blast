@@ -35,9 +35,10 @@ function geometry(frame, move) {
 
 // Find the held piece relative to the intended centre. Only count pixels that
 // changed since pickup, so existing pieces of the same colour don't attract it.
-function locateHeld(before, after, shape) {
+function locateHeld(before, after, shape, scale=1) {
   const {grab, center, cells, step} = shape
   const {width, height} = before
+  const pitch=step*scale
   const source = (grab.y*width+grab.x)*4
   function match(x,y) {
     const ix = Math.floor(x), iy = Math.floor(y)
@@ -60,14 +61,14 @@ function locateHeld(before, after, shape) {
       const offset = {x:dx*step/8, y:dy*step/8}
       let total = 0, visible = 0
       for (const cell of cells) {
-        const x = center.x + cell.x*step + offset.x
-        const y = center.y + cell.y*step + offset.y
+        const x = center.x + cell.x*pitch + offset.x
+        const y = center.y + cell.y*pitch + offset.y
         let hit = 0
         for (const a of inner) for (const b of inner)
-          hit += match(x+a*step, y+b*step)
+          hit += match(x+a*pitch, y+b*pitch)
         let edge = 0
         for (const d of outer)
-          edge += match(x+d*step,y) + match(x,y+d*step)
+          edge += match(x+d*pitch,y) + match(x,y+d*pitch)
         total += (hit + edge*.25)/10
         if (hit>2.7) visible++
       }
@@ -79,6 +80,16 @@ function locateHeld(before, after, shape) {
   if (best) best.aligned = best.visible === cells.length &&
     Math.max(Math.abs(best.x),Math.abs(best.y)) <= step*.25
   return best
+}
+
+// Travel can display a tray-sized piece until it snaps. Prefer the normal
+// size and try smaller previews when the full silhouette isn't visible.
+function travelHeld(before, after, shape) {
+  for (const scale of [1,.75,.45]) {
+    const held=locateHeld(before,after,shape,scale)
+    if(held && held.visible===shape.cells.length)return held
+  }
+  return null
 }
 
 function createDrag(driver) {
@@ -162,14 +173,18 @@ function createDrag(driver) {
       if (driver.held()) throw Error('Souris déjà utilisée.')
       driver.button(true)
       down = true
-      await delay(110)
+      await delay(travel ? 180 : 110)
+      if(travel){
+        // Cross the drag threshold gradually while the left button is down.
+        await glide({x:start.x,y:start.y-Math.round(shape.step*.35)},6)
+      }
       await glide(goal, 22)
       if (travel) {
         // Measure the enlarged piece away from the tray, including sideways
         // displacement when pickup is off-centre. Only then approach the target.
         await delay(160)
         check()
-        const observed = locateHeld(before, driver.snapshot(rect), {
+        const observed = travelHeld(before, driver.snapshot(rect), {
           ...shape, center:{x:probe.x,y:probe.y-2*shape.step}
         })
         if (!observed || observed.visible !== shape.cells.length) {
@@ -188,7 +203,7 @@ function createDrag(driver) {
       for (let attempt=0; attempt<4; attempt++) {
         await delay(160)
         check()
-        const held = locateHeld(before, driver.snapshot(rect), shape)
+        const held = (travel ? travelHeld : locateHeld)(before, driver.snapshot(rect), shape)
         if (!held) break
         // Centre more precisely if the preview sits on the edge of a valid snap.
         const nearCenter = Math.max(Math.abs(held.x),Math.abs(held.y)) < shape.step*.2

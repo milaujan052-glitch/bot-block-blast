@@ -219,7 +219,7 @@ test('Block travel mesure la position de la barre avant de viser la case',async(
   const travel=Vision.read(base,'travel')
   const target={i:2,s:'111',x:3,y:7}
   const outline=geometry(travel,target)
-  for(const [side,lift] of [[22,50],[-18,290]]){
+  for(const [side,lift,scale] of [[22,50,1],[-18,290,1],[9,125,.45]]){
     const driver=fixture(null)
     driver.rect=()=>({left:0,top:0,width:623,height:1245})
     let point,held=false,end
@@ -229,7 +229,7 @@ test('Block travel mesure la position de la barre avant de viser la case',async(
     driver.snapshot=()=>{
       if(!held)return base
       const data=Buffer.from(base.data)
-      const block=Math.round(outline.step)
+      const block=Math.round(outline.step*scale)
       for(const cell of outline.cells){
         const x=Math.round(point.x+side+(cell.x-.5)*block)
         const y=Math.round(point.y-lift+(cell.y-.5)*block)
