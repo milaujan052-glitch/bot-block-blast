@@ -156,7 +156,58 @@ test('Une relecture avant le clic reste possible. Une perte de focus arrête le 
   assert.equal(auto.active(),true)
   assert.equal(disabled,0)
   await auto.play(frame,move)
+  assert.equal(calls,1)
+  timer()
+  await auto.play(frame,move)
   assert.equal(calls,2)
   assert.equal(auto.active(),false)
   assert.equal(disabled,1)
+})
+
+test('Une différence persistante conserve le plan, espace les contrôles et respecte F8',async()=>{
+  let timer, delay, calls=0, status
+  const clock={setTimeout(fn,ms){timer=fn;delay=ms},clearTimeout(){timer=null}}
+  const api={enable:async()=>null,disable(){},play:async()=>{
+    calls++
+    return {retry:true,reason:'Cadre masqué.'}
+  }}
+  const auto=createAutomation(api,(_,s)=>status=s,clock)
+  await auto.enable()
+  for (const ms of [800,1600,2400]){
+    timer()
+    await auto.play(frame,move)
+    assert.equal(delay,ms)
+    assert.equal(auto.consume(frame),false)
+    await auto.play(frame,move)
+  }
+  assert.equal(calls,3)
+  assert.ok(auto.active())
+  assert.match(status,/Cadre masqué.*agrandis/)
+  const pending=timer
+  auto.off()
+  pending()
+  await auto.play(frame,move)
+  assert.equal(calls,3)
+})
+
+test('Le contrôle natif retrouve le bac malgré une différence de palette avec la vidéo',async()=>{
+  const driver=fixture(200)
+  const capture=driver.snapshot
+  driver.snapshot=()=>{
+    const source=capture()
+    const data=Buffer.from(source.data)
+    // Keep the board unchanged. Shift the native tray background out of
+    // the original blue thresholds for the duration of the entire gesture.
+    for(let y=1037;y<1161;y++)for(let x=134;x<616;x++){
+      const i=4*(source.width*y+x)
+      if(data[i]<91 && data[i+1]<105 && data[i+2]>=104 && data[i+2]<167) {
+        data[i]=97
+        data[i+1]=65
+        data[i+2]=85
+      }
+    }
+    return {...source,data}
+  }
+  await createDrag(driver).play(frame,move)
+  assert.deepEqual(driver.events.map(e=>e.down),[true,false])
 })

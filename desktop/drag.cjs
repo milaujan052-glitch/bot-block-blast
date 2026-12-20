@@ -134,8 +134,11 @@ function createDrag(driver) {
       let frame
       try {
         frame = Vision.read(before)
-        if (!samePosition(frame, position)) throw Error('Le plateau a changé.')
-        if (frame.doubts.length) throw Error('Lecture incertaine.')
+        if (frame.doubts.length) throw Error('Windows · vérifie '+frame.doubts.slice(0,3).join(', ')+'.')
+        if (!samePosition(frame, position)) {
+          if (frame.b.join() !== position.b.join()) throw Error('Le plateau a changé.')
+          throw Error('Les pièces diffèrent à l’écran.')
+        }
       } catch (error) {
         // No mouse input yet. Let the panel reacquire a stable position.
         error.code = 'RECHECK'

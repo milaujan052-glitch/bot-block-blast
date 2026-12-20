@@ -1,33 +1,41 @@
-// Profile for the navy board and blue tray in image.png. All distances scale
+// Prefer the known blue palette, then sample a matching layout. Distances scale
 // with the detected frame, never with the position of the game on the screen.
 const Vision=((Rules)=>{
-  function locate({data:d,width:w,height:h}){
+  function locate(img, adaptive=false){
+    const {data:d,width:w,height:h}=img
     const navy=i=>d[i]<30&&d[i+1]<51&&d[i+2]>=91&&d[i+2]<142&&d[i+3]>200
     let best
+    // A different skin can retain the same frame and grid geometry.
+    // Use a uniform border as the colour reference, then check all four sides.
+    let anchor
+    const border=adaptive ? i=>d[i+3]>200 && Math.abs(d[i]-d[anchor])<13 &&
+      Math.abs(d[i+1]-d[anchor+1])<13 && Math.abs(d[i+2]-d[anchor+2])<13 : navy
     for(let y=0;y<h;y++){
       let start=-1
       for(let x=0;x<=w;x++){
-        if(x<w&&navy(4*(y*w+x))){if(start<0)start=x;continue}
+        if(adaptive&&start<0)anchor=4*(y*w+x)
+        if(x<w&&border(4*(y*w+x))){if(start<0)start=x;continue}
         if(start<0)continue
         const l=start,size=x-l
         start=-1
         if(size<125||size>h||best&&size<best.size*.94)continue
         const cx=l+Math.floor(size/2)
         let top=y
-        while(top>0&&navy(4*((top-1)*w+cx)))top--
+        while(top>0&&border(4*((top-1)*w+cx)))top--
         if(top+size>h+3)continue
         let hit=0
         for(let i=1;i<20;i++){
           const a=Math.round(i*size/20),m=Math.round(.012*size)
           for(const [u,v] of [[a,m],[a,size-m],[m,a],[size-m,a]])
-            if(navy(4*((top+v)*w+l+u)))hit++
+            if(border(4*((top+v)*w+l+u)))hit++
         }
         // Allow a few more compressed border pixels on small captures.
         const minimum = size < 250 ? 67 : 68
         if(hit>=minimum&&(!best||hit>best.hit||hit===best.hit&&size>best.size))best={l,top,size,hit}
       }
     }
-    if(!best)throw Error('Cadre bleu introuvable. Montre la grille entière et les pièces.')
+    if(!best&&!adaptive)return locate(img,true)
+    if(!best)throw Error('Cadre introuvable. Montre la grille entière et les pièces.')
     const {l,top,size}=best
     const span=size*.947, x=l+size*.0265,y=top+size*.0265
     // Compare boundary contrast at candidate grid pitches against cell interiors.
@@ -47,16 +55,40 @@ const Vision=((Rules)=>{
     scores.sort((a,b)=>b.score-a.score)
     if(scores[0].score<scores[1].score*1.14||scores[0].score<16)
       throw Error('Taille de grille incertaine. Utilise la saisie manuelle.')
-    return {l,top,size,n:scores[0].n,x,y,step:span/scores[0].n}
+    return {l,top,size,adaptive,n:scores[0].n,x,y,step:span/scores[0].n}
+  }
+  function background(d,indices,tolerance){
+    const median=c=>indices.map(i=>d[i+c]).sort((a,b)=>a-b)[indices.length>>1]
+    const r=median(0),green=median(1),blue=median(2)
+    return i=>Math.abs(d[i]-r)<tolerance && Math.abs(d[i+1]-green)<tolerance &&
+      Math.abs(d[i+2]-blue)<tolerance
+  }
+  function checker(d,w,{x,y,step,n}){
+    // Empty squares are flat right up to the rim. Tiles have bevels.
+    const groups=[[],[]]
+    for(let row=0;row<n;row++)for(let col=0;col<n;col++){
+      const index=(u,v)=>4*(Math.floor(y+(row+v)*step)*w+Math.floor(x+(col+u)*step))
+      const center=index(.5,.5)
+      const flat=background(d,[center],13)
+      if([index(.5,.09),index(.5,.91),index(.09,.5),index(.91,.5)].every(flat))
+        groups[(row+col)%2].push(center)
+    }
+    return groups.map(indices=>{
+      const match=background(d,indices,22)
+      if(indices.length<3 || indices.filter(match).length<indices.length*.8)
+        throw Error('Fond de grille incertain. Agrandis le jeu.')
+      return match
+    })
   }
   function board(img,g){
     const {data:d,width:w}=img,{x,y,step,n}=g,b=Array(n).fill(0)
     const doubts=[]
+    const palette=g.adaptive ? checker(d,w,g) : null
     for(let j=0;j<n;j++)for(let k=0;k<n;k++){
       let empty=0
       for(const a of [.24,.5,.76])for(const c of [.24,.5,.76]){
         const i=4*(Math.floor(y+(j+a)*step)*w+Math.floor(x+(k+c)*step))
-        if(d[i]<59&&d[i+1]>=40&&d[i+1]<96&&d[i+2]>130&&d[i+2]<195)empty++
+        if(palette ? palette[(j+k)%2](i) : d[i]<59&&d[i+1]>=40&&d[i+1]<96&&d[i+2]>130&&d[i+2]<195)empty++
       }
       if(empty<=4)b[j]|=1<<k
       if(empty>1&&empty<8)doubts.push('L'+(j+1)+' C'+(k+1))
@@ -76,18 +108,28 @@ const Vision=((Rules)=>{
     }
     return reached.every((mask,y)=>mask===piece.rows[y])
   }
-  function pieces({data:d,width:w,height:h},g){
+  function pieces(img,g,adaptive=g.adaptive){
+    const {data:d,width:w,height:h}=img
     const {l,top,size}=g,pitch=size*.0401
-    const bg=i=>d[i]>=24&&d[i]<91&&d[i+1]>=30&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
+    // Estimate tray colour from the gaps between slots on alternate skins.
+    const rails=[.095,.355,.645,.905]
+    const samples=[]
+    for(const v of [1.38,1.4,1.42])for(const u of rails)
+      samples.push(4*(Math.floor(top+size*v)*w+Math.floor(l+size*u)))
+    const flat=adaptive && samples.every(background(d,samples,7))
+    const bg=adaptive ? background(d,samples,flat ? 10 : 35) : i=>d[i]>=24&&d[i]<91&&d[i+1]>=30&&d[i+1]<105&&d[i+2]>=104&&d[i+2]<167&&d[i+2]-d[i]>38
     let begin=0,end=0
     for(let y=Math.floor(top+size*1.04);y<Math.min(h,top+size*1.85);y++){
-      const blue=[.355,.645].every(u=>bg(4*(y*w+Math.floor(l+size*u))))
+      const check=u=>bg(4*(y*w+Math.floor(l+size*u)))
+      const blue=adaptive ? rails.filter(check).length>=3 : [.355,.645].every(check)
       if(blue){if(!begin)begin=y;end=y}
       else if(end-begin>size*.18)break
       else begin=end=0
     }
-    if(end-begin<size*.18||end-begin>size*.26||end>=h-1)
+    if(end-begin<size*.18||end-begin>size*.26||end>=h-1){
+      if(!adaptive)return pieces(img,g,true)
       throw Error('Zone des pièces introuvable. Inclure le bas du jeu.')
+    }
     const cy=(begin+end)/2,doubts=[]
     const slots=[.215,.5,.785].map(u=>({x:l+size*u,y:cy,pitch}))
     const hand=slots.map(({x:cx},id)=>{
@@ -137,7 +179,17 @@ const Vision=((Rules)=>{
     return {hand,slots,doubts:[...new Set(doubts)],end}
   }
   function read(img){
-    const g=locate(img),a=board(img,g),t=pieces(img,g)
+    const g=locate(img),a=board(img,g)
+    let t=pieces(img,g)
+    // Native desktop pixels and video frames may have different colour ranges.
+    // Retry a noisy tray with its own palette, keeping every confident slot.
+    if(!g.adaptive && t.doubts.length){
+      try{
+        const alt=pieces(img,g,true)
+        if(!alt.doubts.length && t.hand.every((s,i)=>
+          t.doubts.includes('pièce '+(i+1)) ? !!alt.hand[i] : s===alt.hand[i]))t=alt
+      }catch{ /* Keep the uncertain reading. */ }
+    }
     if(!t.hand.some(Boolean))throw Error('Aucune pièce lisible. Attente du tirage.')
     return {b:a.b,hand:t.hand,slots:t.slots,doubts:[...a.doubts,...t.doubts],g,end:t.end}
   }

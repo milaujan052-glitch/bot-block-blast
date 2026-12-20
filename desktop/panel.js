@@ -166,16 +166,13 @@ function analyze(frame) {
   job.postMessage({b:frame.b, hand:frame.hand, history:historyList})
 }
 
-async function play(frame) {
-  if (await automation.play(frame, move) === 'retry') {
-    stableKey = ''
-    clearAdvice('Nouvelle lecture…')
-  }
-}
-
 function accept(frame) {
+  const state = automation.consume(frame)
+  // Keep the plan during the native preflight. It may ask for a retry without
+  // touching the mouse. Changed frames still invalidate the plan on resumption.
+  if (state === 'busy') return
   lastFrame = frame
-  if (automation.consume(frame)) {
+  if (state) {
     if (stableKey) clearAdvice('Vérification de la pose…')
     stableKey = ''
     paint(frame)
@@ -191,7 +188,7 @@ function accept(frame) {
   paint(frame)
   if (++repeats < threshold) return
   if (repeats > threshold) {
-    if (move && automation.active()) play(frame)
+    if (move && automation.active()) automation.play(frame, move)
     // Let brief animations finish before asking for a manual confirmation.
     if (repeats === 6 && source === 'Direct' && !automation.active() && !move && !worker &&
         (frame.doubts.length || !Rules.consistent(previous, frame))) {
@@ -213,6 +210,7 @@ function accept(frame) {
 
 function failure(text) {
   const verifying = automation.consume(null)
+  if (verifying === 'busy') return
   automation.wait()
   stableKey = ''
   lastFrame = null

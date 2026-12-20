@@ -12,3 +12,22 @@ sys.stdout.buffer.write(a.tobytes())`],{maxBuffer:20000000})
  assert.deepEqual(detected.hand,sample.hand)
  assert.deepEqual(detected.doubts,[])
 }
+
+// A second skin with identical geometry but different board and tray colours.
+for(const width of [747,480,320,256]){
+ const height=Math.round(width*1238/747)
+ const data=exec('python3',['-c',`from PIL import Image
+import sys
+a=Image.open("image.png").convert("RGBA").resize((${width},${height}))
+sys.stdout.buffer.write(a.tobytes())`],{maxBuffer:4000000})
+ for(let i=0;i<data.length;i+=4){
+   const red=data[i]
+   data[i]=data[i+2]
+   data[i+2]=red
+ }
+ const result=Vision.read({width,height,data})
+ assert.ok(result.g.adaptive)
+ assert.deepEqual(result.b,sample.b)
+ assert.deepEqual(result.hand,sample.hand)
+ assert.deepEqual(result.doubts,[])
+}

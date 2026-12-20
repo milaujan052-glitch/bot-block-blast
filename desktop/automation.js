@@ -2,6 +2,7 @@
 function createAutomation(api, report, clock = globalThis, onVerified = () => {}) {
   let phase = 'off'
   let session = 0
+  let failures = 0, lastPosition
   let timer, expected, matches, tray
 
   function off(message = 'Disponible en direct · F8 pour arrêter') {
@@ -10,6 +11,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     if (phase !== 'off') api.disable()
     phase = 'off'
     expected = null
+    failures = 0
     report(false, message)
   }
 
@@ -42,9 +44,12 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
       return 'retry'
     }
     const id = session
-    phase = 'dragging'
-    report(true, 'Pose en cours · F8 pour arrêter')
     const position = {b:frame.b, hand:frame.hand}
+    const key = JSON.stringify(position)
+    if (key !== lastPosition) failures = 0
+    lastPosition = key
+    phase = 'dragging'
+    if (!failures) report(true, 'Vérification avant pose · F8 pour arrêter')
     const result = await api.play({
       position,
       move:{s:move.s, i:move.i, x:move.x, y:move.y}
@@ -52,11 +57,18 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     if (session !== id) return
     // Only the native check BEFORE moving the mouse can request a fresh read.
     if (result?.retry) {
-      phase = 'ready'
-      wait()
+      const reason = result.reason || 'Image Windows différente.'
+      failures = Math.min(failures+1, 3)
+      phase = 'cooldown'
+      const hint = failures < 3 ? 'Nouvel essai' : 'Dégage ou agrandis le jeu'
+      report(true, reason+' '+hint+' · F8 pour arrêter')
+      timer = clock.setTimeout(() => {
+        if (id === session) phase = 'ready'
+      }, failures*800)
       return 'retry'
     }
     if (result) return off(result)
+    failures = 0
     phase = 'checking'
     expected = {b:move.b, hand:frame.hand.map((s,i) => i === move.i ? null : s), position}
     matches = 0
@@ -68,7 +80,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
   }
 
   function consume(frame) {
-    if (phase === 'dragging') return true
+    if (phase === 'dragging') return 'busy'
     if (phase !== 'checking') return false
     const valid = frame && !frame.doubts.length && frame.b.join() === expected.b.join()
     const sameTray = valid && (expected.hand.some(Boolean)
