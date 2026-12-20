@@ -148,7 +148,9 @@ function createDrag(driver) {
       const start = screenPoint(shape.grab)
       // In the recorded game the cursor is about 200 px below the piece
       // at a 59 px pitch. Scale this initial estimate, then use visual feedback.
-      const goal = screenPoint({x:shape.center.x, y:shape.center.y + 3.4*shape.step})
+      const travel = frame.decor === 'travel'
+      const probe = {x:frame.g.x+frame.g.step*4,y:frame.g.y+frame.g.step*7}
+      const goal = screenPoint(travel ? probe : {x:shape.center.x, y:shape.center.y + 3.4*shape.step})
       for (let n=0; n<=22; n++) {
         const sample = {x:Math.round(start.x+(goal.x-start.x)*n/22),
                         y:Math.round(start.y+(goal.y-start.y)*n/22)}
@@ -162,6 +164,26 @@ function createDrag(driver) {
       down = true
       await delay(110)
       await glide(goal, 22)
+      if (travel) {
+        // Measure the enlarged piece away from the tray, including sideways
+        // displacement when pickup is off-centre. Only then approach the target.
+        await delay(160)
+        check()
+        const observed = locateHeld(before, driver.snapshot(rect), {
+          ...shape, center:{x:probe.x,y:probe.y-2*shape.step}
+        })
+        if (!observed || observed.visible !== shape.cells.length) {
+          await glide(start,18)
+          throw Error('Block travel · pièce déplacée introuvable. Retour au bac.')
+        }
+        const target = screenPoint({x:shape.center.x-observed.x,
+          y:shape.center.y+2*shape.step-observed.y})
+        if (!driver.contains(target)) {
+          await glide(start,18)
+          throw Error('Block travel · cible hors fenêtre. Retour au bac.')
+        }
+        await glide(target,22)
+      }
       // Some games lift the piece above the cursor or enlarge it on pickup.
       for (let attempt=0; attempt<4; attempt++) {
         await delay(160)
@@ -181,7 +203,7 @@ function createDrag(driver) {
           return
         }
         const next = {x:Math.round(point.x-held.x), y:Math.round(point.y-held.y)}
-        if (next.y>start.y || !driver.contains(next)) break
+        if ((!travel && next.y>start.y) || !driver.contains(next)) break
         await glide(next, 7)
       }
       await glide(start, 18)

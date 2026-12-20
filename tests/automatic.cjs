@@ -211,3 +211,39 @@ test('Le contrôle natif retrouve le bac malgré une différence de palette avec
   await createDrag(driver).play(frame,move)
   assert.deepEqual(driver.events.map(e=>e.down),[true,false])
 })
+
+test('Block travel mesure la position de la barre avant de viser la case',async()=>{
+  const base={width:623,height:1245,data:execFileSync('python3',['-c',
+    'from PIL import Image; import sys; sys.stdout.buffer.write(Image.open("travel-example.png").convert("RGBA").tobytes())'
+  ],{maxBuffer:4000000})}
+  const travel=Vision.read(base,'travel')
+  const target={i:2,s:'111',x:3,y:7}
+  const outline=geometry(travel,target)
+  for(const [side,lift] of [[22,50],[-18,290]]){
+    const driver=fixture(null)
+    driver.rect=()=>({left:0,top:0,width:623,height:1245})
+    let point,held=false,end
+    driver.move=p=>{point=p}
+    driver.position=()=>point
+    driver.button=down=>{held=down;if(!down)end=point}
+    driver.snapshot=()=>{
+      if(!held)return base
+      const data=Buffer.from(base.data)
+      const block=Math.round(outline.step)
+      for(const cell of outline.cells){
+        const x=Math.round(point.x+side+(cell.x-.5)*block)
+        const y=Math.round(point.y-lift+(cell.y-.5)*block)
+        for(let row=y+2;row<y+block-2;row++){
+          if(row<0||row>=base.height)continue
+          const a=(row*base.width+Math.max(0,x+2))*4
+          const b=(row*base.width+Math.min(base.width,x+block-2))*4
+          if(b>a)data.fill(Buffer.from([250,93,85,255]),a,b)
+        }
+      }
+      return {...base,data}
+    }
+    await createDrag(driver).play(travel,target)
+    assert.ok(Math.abs(end.x+side-outline.center.x)<outline.step*.25)
+    assert.ok(Math.abs(end.y-lift-outline.center.y)<outline.step*.25)
+  }
+})
