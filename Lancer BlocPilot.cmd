@@ -22,8 +22,17 @@ powershell.exe -NoProfile -NonInteractive -Command ^
   "} finally {Remove-Item -LiteralPath $work -Recurse -Force}"
 if errorlevel 1 goto failed
 :launch
+if "%BP_TRAIN%"=="1" goto train
 start "" "%BP_RUNTIME%\electron.exe" "%BP_ROOT%desktop"
 exit /b
+:train
+echo Lancement des simulations. Cela peut prendre plusieurs minutes.
+set "ELECTRON_RUN_AS_NODE=1"
+"%BP_RUNTIME%\electron.exe" "%BP_ROOT%training\train.cjs"
+if not errorlevel 1 exit /b 0
+echo Echec de l'entrainement. La version actuelle est conservee.
+pause
+exit /b 1
 :failed
 echo Echec de la preparation. Verifie la connexion a GitHub.
 pause

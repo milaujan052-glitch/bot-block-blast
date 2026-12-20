@@ -58,13 +58,37 @@ Sur la capture 9 × 9 fournie, la barre horizontale de cinq cases reste bloquée
 
 Le moteur essaie les ordres et les coordonnées des pièces actuelles, y compris les pièces impossibles à placer au départ mais libérées par une suppression. Il compare uniquement les séquences complètes. Chaque orientation correspond à une forme distincte, y compris dans les tirages simulés.
 
-Le moteur privilégie les cases libres, les espaces pour les carrés 3 × 3 et les barres horizontales ou verticales de cinq cases, les lignes presque remplies et les suppressions multiples. Il vérifie jusqu’à 144 positions distinctes en fin de tour en tenant compte des petites poches libres et des placements possibles pour 58 formes et orientations, complétées par les formes observées.
+Le moteur privilégie les cases libres, les espaces pour les carrés 3 × 3 et les barres horizontales ou verticales de cinq cases, les contours réguliers et les suppressions multiples. Il tient aussi compte du nombre de rangées et de colonnes vides ou presque pleines. Il vérifie jusqu’à 144 positions distinctes en fin de tour en tenant compte des petites poches libres et des placements possibles pour 58 formes et orientations, complétées par les formes observées.
 
 Il compare les dix meilleures positions sur les mêmes scénarios, jusqu’à quatre tirages supplémentaires, soit jusqu’à 15 poses en comptant les trois pièces actuelles. La simulation garde les sept meilleures suites à chaque étape et réessaie avec 28 en cas de blocage. Elle pénalise plus fortement les blocages proches. Le calcul se déroule dans un Web Worker avec une cible de 2,5 s. Seuls les scénarios évalués pour tous les candidats comptent. Le compteur du panneau indique combien de premiers tirages simulés ont pu être entièrement placés après le plan proposé. La recherche peut manquer une solution et les pièces futures restent inconnues.
 
 Dans **Tirages observés**, confirme une fois chaque nouveau tirage réel et complet. Tu peux indiquer ensuite son résultat ou annuler une saisie. Les fréquences comptent la présence d’une forme au moins une fois par tirage. Les intervalles de Wilson à 95 % sont indicatifs si les tirages dépendent les uns des autres. Une prévision simple vérifie si la forme historiquement la plus fréquente apparaît dans le tirage suivant confirmé.
 
 Sans historique, les scénarios de test couvrent les 58 formes du catalogue dès le prochain tirage. Dès quatre observations comparables, le moteur rejoue aussi jusqu’à 20 séries de quatre tirages de l’historique, en gardant au moins huit scénarios de test. Il filtre par taille de grille et privilégie les taux d’occupation proches à 12 points près si au moins 16 observations conviennent. Il conserve les trois pièces ensemble. Les tirages filtrés peuvent provenir de parties différentes. Aucun générateur uniforme ni système de sac n’est supposé. Un blocage simulé ne constitue pas une probabilité de défaite.
+
+## Entraîner BlocPilot
+
+**Le profil entraîné est déjà actif dans la version 2.3.** Pour jouer, ouvre simplement **Lancer BlocPilot.cmd**. Le calcul du prochain coup reste local.
+
+Pour lancer une nouvelle expérience sous Windows, extrais le ZIP du dépôt et double-clique sur **Entrainer BlocPilot.cmd**. Le premier lancement utilise le même téléchargement vérifié que le bot. La simulation peut occuper plusieurs cœurs du processeur pendant plusieurs minutes. Elle ne lit aucune capture, ne déplace jamais la souris et n’utilise aucun historique personnel. Elle fonctionne sans ouvrir le jeu.
+
+1. À la fin, ouvre le nouveau sous-dossier de **resultats** et lis **bilan.txt**.
+2. Si le nouveau profil passe les contrôles, le dossier contient aussi une copie **BlocPilot**. Ouvre son **Lancer BlocPilot.cmd** pour essayer cette version. L’ancienne copie reste intacte.
+3. Sinon, le dossier contient seulement le bilan et le rapport détaillé. Tu peux continuer à jouer avec ta version actuelle.
+
+Avec Node 24, la même commande est `node training/train.cjs`. Un entier en argument fixe la graine des tirages pour reproduire une expérience avec les mêmes coefficients de départ. Le rapport donne les coefficients et les scores par partie. La commande refuse de réécrire un dossier de résultats existant.
+
+### Comment les réglages sont choisis
+
+Le programme fait varier huit coefficients, dont le coût des angles et des frontières entre cases pleines et vides. Sur une grille 9 × 9, dix variantes jouent les mêmes 64 parties à chaque génération, pendant six générations. Les trois meilleures servent de base aux variantes suivantes. Cette première phase utilise une recherche accélérée. Le moteur complet départage ensuite les trois finalistes sur 12 parties de la phase d’entraînement.
+
+Le gagnant affronte le profil de départ sur 80 parties inédites, avec les mêmes pièces dans le même ordre. Dans 40 parties, les pièces sont échantillonnées parmi les 58 formes et orientations du catalogue. Dans les 40 autres, une grande pièce est imposée tous les trois tirages. Ce sont deux scénarios de test. La distribution réelle du jeu reste inconnue.
+
+Chaque partie s’arrête au blocage ou après 36 tirages complets. Le test applique le plan d’un tirage entier, sans historique ni limite de temps. En direct, le bot refait un calcul après chaque pose et dispose d’un temps limité. Le profil passe le contrôle s’il gagne plus de 3 % sur le total, sans recul dans aucun des deux groupes, avec une borne basse positive pour l’intervalle approximatif à 95 % sur la différence moyenne par partie.
+
+### Comparaison avec la version 2.2
+
+Avec la graine 23001, le profil retenu a posé **1 972 tirages complets contre 1 703** sur ces 80 parties, soit 15,8 % de plus. Il a fait mieux 46 fois, moins bien 24 fois et égalité 10 fois. Il a atteint la limite de 36 tirages dans 31 parties contre 16. Ces résultats mesurent la survie en simulation et ne garantissent pas une hausse du score dans le jeu. Le [rapport détaillé](benchmarks/2.3.0.json) donne pour chaque partie le résultat de la version 2.2 puis celui de la version 2.3.
 
 ## Développement
 
@@ -76,7 +100,7 @@ Sans historique, les scénarios de test couvrent les 58 formes du catalogue dès
 ```sh
 python3 build.py
 node tests/run.cjs
-node --test tests/automatic.cjs
+node --test tests/automatic.cjs tests/training.cjs
 node tests/video.cjs
 node tests/ui.cjs
 node tests/stream.cjs

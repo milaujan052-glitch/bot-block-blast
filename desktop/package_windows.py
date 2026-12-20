@@ -25,7 +25,7 @@ def build(archive, output):
             destination = 'BlocPilot.exe' if name == 'electron.exe' else name
             with source.open(name) as src, target.open('BlocPilot/' + destination, 'w') as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
-        scripts = ['rules', 'model', 'strategy', 'worker', 'vision', 'capture']
+        scripts = ['rules', 'model', 'profile', 'strategy', 'worker', 'vision', 'capture']
         files = ['image.png'] + [f'src/{name}.js' for name in scripts]
         files += ['desktop/' + name for name in [
             'main.cjs', 'preload.cjs', 'panel.html', 'panel.js', 'panel.css', 'search.js',

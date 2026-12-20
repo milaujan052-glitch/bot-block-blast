@@ -1,13 +1,21 @@
-const Strategy=(()=>{
+function createStrategy(weights){
   const {count,occupied,placements,play,fits,catalog}=Rules
   // Cheap evaluation for every leaf. Exposed edges measure fragmentation.
   function quick(b){
     const n=b.length,full=(1<<n)-1
     let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full,wide=0,tall=0
+    let turns=0,lastEdge=0,empty=0,used=0
     for(let i=0;i<n;i++){
       const r=b[i],free=full^r
       blocks+=count[r]
-      edges+=count[(r^(r>>1))&(full>>1)]+(i?count[r^b[i-1]]:0)
+      const edge=(r^(r>>1))&(full>>1)
+      edges+=count[edge]+(i?count[r^b[i-1]]:0)
+      // Count turns along cell boundaries. Two diagonally opposite filled
+      // cells contribute two turns, a straight boundary contributes none.
+      if(i)turns+=count[edge^lastEdge]+2*count[edge&lastEdge&(r^b[i-1])]
+      lastEdge=edge
+      used|=r
+      if(!r)empty++
       near+=count[r]===n-1?2:count[r]===n-2?1:0
       const a=free&(free>>1)&(free>>2)
       if(i>=2)space+=count[a&pairs]
@@ -21,8 +29,10 @@ const Strategy=(()=>{
       for(let y=0;y<n;y++)total+=(b[y]>>x)&1
       near+=total===n-1?2:total===n-2?1:0
     }
-    return -blocks*2.15-edges*.75+near*1.2+Math.min(space,5)*2.3+
-      Math.min(5,wide)+Math.min(5,tall)
+    empty+=n-count[used]
+    return -blocks*weights.blocks-edges*weights.edges+near*weights.near+
+      Math.min(space,5)*weights.squares+(Math.min(5,wide)+Math.min(5,tall))*weights.bars-
+      turns*weights.corners+empty*weights.empty
   }
   function regions(b){
     const n=b.length,a=b.slice(),sizes=[]
@@ -56,7 +66,7 @@ const Strategy=(()=>{
     }
     const penalty=holes.reduce((v,k)=>v+(k===1?6:k===2?3:k===3?1.5:0),0)
     return {diversity,large,free:b.length*b.length-occupied(b),holes,
-      score:quick(b)+diversity*1.5+mobility*.32-penalty}
+      score:quick(b)+(diversity*1.5+mobility*.32-penalty)*weights.detail}
   }
   function moves(b,hand){
     return hand.map((s,i)=>s?placements(b.length,s).map(p=>({...p,i})):[])
@@ -77,7 +87,7 @@ const Strategy=(()=>{
     list.splice(k,0,item)
     if(list.length>width)list.pop()
   }
-  const reward=l=>l*3+l*l*2
+  const reward=l=>(l*3+l*l*2)*weights.reward
   function future(b,options,width){
     let beam=[{b,used:0,bonus:0}]
     for(let d=0;d<3;d++){
@@ -139,7 +149,7 @@ const Strategy=(()=>{
         f.quality+=quality*.12-penalty
       })
     }
-    if(trials)for(const f of finalists)f.value+=f.quality/trials
+    if(trials)for(const f of finalists)f.value+=weights.projection*f.quality/trials
     return {trials,replays}
   }
 
@@ -181,5 +191,11 @@ const Strategy=(()=>{
     return {plans:finalists.slice(0,3),leaves,partial,...projection,depth,library:library.length,
       observed:hist.length,ms:Math.round(performance.now()-begin)}
   }
-  return {solve,regions,detail}
-})()
+  // Use the same beam search as the projection for low-cost training games.
+  function simulateHand(b,hand) {
+    const choices=moves(b,hand)
+    return (future(b,choices,22) || future(b,choices,64))?.b
+  }
+  return {solve,regions,detail,simulateHand}
+}
+const Strategy=createStrategy(Profile)
