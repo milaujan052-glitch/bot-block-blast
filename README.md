@@ -76,6 +76,8 @@ Pour lancer une nouvelle expérience sous Windows, extrais le ZIP du dépôt et 
 2. Si le nouveau profil passe les contrôles, le dossier contient aussi une copie **BlocPilot**. Ouvre son **Lancer BlocPilot.cmd** pour essayer cette version. L’ancienne copie reste intacte.
 3. Sinon, le dossier contient seulement le bilan et le rapport détaillé. Tu peux continuer à jouer avec ta version actuelle.
 
+Tu peux aussi lancer l’entraînement sur **[GitHub Actions](https://github.com/milaujan052-glitch/bot-block-blast/actions/workflows/entrainement.yml)** sans utiliser ton PC. Clique sur **Run workflow**, laisse la graine vide pour de nouvelles parties puis valide. Ouvre l’exécution terminée et télécharge son archive **BlocPilot-entrainement** dans **Artifacts**. Elle contient le même bilan et, si le candidat a été retenu, le nouveau bot. GitHub conserve cette archive 14 jours. Chaque exécution démarre avec le profil de la branche choisie. Le workflow se lance à la demande et ne modifie jamais le dépôt.
+
 Avec Node 24, la même commande est `node training/train.cjs`. Un entier en argument fixe la graine des tirages pour reproduire une expérience avec les mêmes coefficients de départ. Le rapport donne les coefficients et les scores par partie. La commande refuse de réécrire un dossier de résultats existant.
 
 ### Comment les réglages sont choisis
