@@ -62,7 +62,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
       const reason = result.reason || 'Image Windows différente.'
       failures = Math.min(failures+1, 3)
       phase = 'cooldown'
-      const hint = failures < 3 ? 'Nouvel essai' : 'Dégage ou agrandis le jeu'
+      const hint = failures < 3 || position.decor==='third' ? 'Nouvel essai' : 'Dégage ou agrandis le jeu'
       report(true, reason+' '+hint+' · F8 pour arrêter')
       timer = clock.setTimeout(() => {
         if (id === session) phase = 'ready'

@@ -926,37 +926,53 @@ const Vision=((Rules)=>{
     const {data,width,height}=img
     const dark=i=>data[i]<88 && data[i+1]<28 && data[i+2]<33 && data[i]-data[i+1]>14
     const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
-    // Locate the continuous top rim, then measure its sides at mid-height.
-    for(let y=1;y<height;y+=2){
+    // Anchor on the lower rim and the strip of wood between board and tray.
+    // The animated hand may obscure the top edge, even on a full first row.
+    const marks=[.12,.32,.5,.68,.88]
+    let foundBoard=false
+    for(let y=120;y<height;y++){
       let left=-1
       for(let x=0;x<=width;x++){
         if(x<width && dark(pixel(x,y))){if(left<0)left=x;continue}
         if(left<0)continue
         const l=left,size=x-left
         left=-1
-        if(size<125 || y+size*1.32>=height)continue
+        if(size<125 || y<size*.94 || y+size*.34>=height)continue
         const mid=Math.floor(l+size*.5)
-        let top=y
-        while(top>0 && y-top<size*.11 && dark(pixel(mid,top-1)))top--
-        if(y-top>size*.10)continue
-        const test=(u,v)=>dark(pixel(l+u*size,top+v*size))
-        const marks=[.12,.32,.5,.68,.88]
-        if(marks.filter(f=>test(f,.009) && test(f,.983) && test(.008,f) && test(.991,f)).length<4 ||
-          marks.filter(f=>!test(f,1.027) && test(f,1.076)).length<4)continue
-        const row=top+size*.5
-        let lo=l+Math.round(.01*size),hi=x-Math.round(.01*size)
-        while(lo>0 && dark(pixel(lo-1,row)))lo--
-        while(hi+1<width && dark(pixel(hi+1,row)))hi++
-        const side=hi-lo+1
+        if(dark(pixel(mid,y+size*.025)))continue
+        let bottom=y+1
+        while(bottom-y<size*.025 && dark(pixel(mid,bottom)))bottom++
+        const test=(u,v)=>dark(pixel(l+u*size,bottom+v*size))
+        if(marks.filter(f=>test(f,-.009) && !test(f,.024) && test(f,.09)).length<4)continue
+        // Measure the outer edges on the straight part of the frame. Use
+        // multiple heights because a coloured tile may touch either side.
+        const edges=[]
+        for(const f of marks){
+          const row=Math.floor(bottom-size*f)
+          let lo=l+Math.round(.01*size),hi=x-Math.round(.01*size)
+          if(!dark(pixel(lo,row)) || !dark(pixel(hi,row)))continue
+          while(lo>0 && dark(pixel(lo-1,row)))lo--
+          while(hi+1<width && dark(pixel(hi+1,row)))hi++
+          if(hi-lo+1<size*1.04)edges.push([lo,hi])
+        }
+        if(edges.length<3)continue
+        const median=values=>values.sort((a,b)=>a-b)[values.length>>1]
+        const lo=median(edges.map(pair=>pair[0]))
+        const side=median(edges.map(pair=>pair[1]))-lo+1
+        const top=Math.round(bottom-side*.99)
+        if(top<0 || bottom+side*.334>=height)continue
         const g={l:lo,top,size:side,n:10,x:lo+side*.022,y:top+side*.016,step:side*.0954}
+        foundBoard=true
         const empty=i=>data[i]<100 && data[i+1]<36 && data[i+2]<40
         const tile=i=>{
           const max=Math.max(data[i],data[i+1],data[i+2]),min=Math.min(data[i],data[i+1],data[i+2])
           return max>109 && max-min>42
         }
-        return readColoredFrame(img,g,'third',empty,tile)
+        const frame=readColoredFrame(img,g,'third',empty,tile)
+        if(frame.hand.some(Boolean))return frame
       }
     }
+    if(foundBoard)throw Error('Block decor 3 · aucune pièce reconnue dans le bac.')
     throw Error('Block decor 3 · montre la grille entière et le bac du décor en bois.')
   }
 
@@ -970,6 +986,30 @@ const Vision=((Rules)=>{
     }
     const ink=points.reduce((sum,p)=>sum+Number(p.on),0)
     if(ink<14)return null
+    const mask=fitWoodPiece(points)
+    if(mask)return mask
+    // A small piece is sensitive to a few pixels of scaling or vertical
+    // drift. Re-centre on the coloured area, excluding isolated edge noise.
+    const inkPoints=points.filter(p=>p.on)
+    function offset(axis){
+      const values=inkPoints.map(p=>p[axis]).sort((a,b)=>a-b)
+      const trim=Math.floor(values.length*.025)
+      return (values[trim]+values[values.length-1-trim])/2
+    }
+    const dx=offset('u'),dy=offset('v')
+    if(Math.max(Math.abs(dx),Math.abs(dy))<=.42){
+      const centered=fitWoodPiece(points.map(({u,v,on})=>({u:u-dx,v:v-dy,on})))
+      if(centered){
+        slot.x+=dx*slot.pitch
+        slot.y+=dy*slot.pitch
+        return centered
+      }
+    }
+    doubts.push('pièce '+(id+1))
+    return null
+  }
+
+  function fitWoodPiece(points){
     let best
     for(const w of [4,5])for(const h of [4,5]){
       const total=Array(w*h).fill(0),on=Array(w*h).fill(0)
@@ -999,7 +1039,6 @@ const Vision=((Rules)=>{
       if(score>.24 || best && score>=best.score)continue
       try{if(connected(Rules.shape(mask)))best={mask,score}}catch{}
     }
-    if(!best)doubts.push('pièce '+(id+1))
     return best?.mask || null
   }
 
@@ -1042,7 +1081,7 @@ const Vision=((Rules)=>{
       try{if(connected(Rules.shape(mask)))return mask}catch{}
       doubts.push('pièce '+(i+1));return null
     })
-    if(!hand.some(Boolean))throw Error('En attente des pièces du bac.')
+    if(!wood && !hand.some(Boolean))throw Error('En attente des pièces du bac.')
     return {g,b,hand,slots,doubts,end:cy+g.size*(wood ? .145 : .155),decor}
   }
   function read(img,decor){
