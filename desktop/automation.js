@@ -1,5 +1,5 @@
 // One gesture at a time. Never repeat a gesture while waiting for its result.
-function createAutomation(api, report, clock = globalThis, onVerified = () => {}) {
+function createAutomation(api, report, clock = globalThis, onVerified = () => {}, learning = {}) {
   let phase = 'off'
   let session = 0
   let failures = 0, lastPosition
@@ -52,7 +52,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     phase = 'dragging'
     if (!failures) report(true, 'Vérification avant pose · F8 pour arrêter')
     const result = await api.play({
-      position,
+      position, tuning:learning.tuning?.(move),
       move:{s:move.s, i:move.i, x:move.x, y:move.y}
     }).catch(() => 'Glissement interrompu.')
     if (session !== id) return
@@ -68,14 +68,18 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
       }, failures*800)
       return 'retry'
     }
-    if (result) return off(result)
+    if (result && !result.motion) {
+      learning.slow?.(move)
+      return off(result)
+    }
     failures = 0
     phase = 'checking'
-    expected = {b:move.b, hand:frame.hand.map((s,i) => i === move.i ? null : s), position}
+    expected = {move,motion:result?.motion,b:move.b, hand:frame.hand.map((s,i) => i === move.i ? null : s), position}
     matches = 0
     tray = null
     report(true, 'Vérification · F8 pour arrêter')
     timer = clock.setTimeout(() => {
+      learning.slow?.(move)
       report(true, 'Pose à vérifier · J’attends le résultat sans cliquer · F8 pour arrêter')
     }, 5000)
   }
@@ -95,6 +99,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     phase = 'ready'
     report(true, 'Pose confirmée · F8 pour arrêter')
     if (expected.position.hand.every(Boolean)) onVerified(expected.position)
+    learning.confirm?.(expected.position,expected.move,frame,expected.motion)
     expected = null
     return false
   }

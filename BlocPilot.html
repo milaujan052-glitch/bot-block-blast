@@ -175,7 +175,7 @@ const Rules = (() => {
     if(cache.has(key)) return cache.get(key)
     const p=shape(s), list=[]
     for(let y=0;y<=n-p.h;y++) for(let x=0;x<=n-p.w;x++)
-      list.push({x,y,s,rows:p.rows.map(r=>r<<x)})
+      list.push({x,y,s,columns:((1<<p.w)-1)<<x,rows:p.rows.map(r=>r<<x)})
     cache.set(key,list)
     return list
   }
@@ -184,19 +184,56 @@ const Rules = (() => {
     return true
   }
   // Compute both sets of lines before removing their union.
-  function play(b,p) {
+  function play(b,p,stable=false) {
     if(!fits(b,p))return null
     const a=b.slice(), full=(1<<b.length)-1
-    for(let i=0;i<p.rows.length;i++)a[p.y+i]|=p.rows[i]
-    let cols=full, rows=0
-    for(let i=0;i<a.length;i++){
-      cols&=a[i]
-      if(a[i]===full)rows|=1<<i
+    let rows=0,cols=stable ? p.columns : full
+    for(let i=0;i<p.rows.length;i++){
+      const y=p.y+i
+      a[y]|=p.rows[i]
+      if(a[y]===full)rows|=1<<y
+    }
+    // After a simulated clear, only touched rows and columns can newly fill.
+    if(stable){
+      for(let y=0;cols && y<a.length;y++)cols&=a[y]
+    }else{
+      for(let y=0;y<a.length;y++){
+        cols&=a[y]
+        if(a[y]===full)rows|=1<<y
+      }
     }
     if(cols||rows)for(let i=0;i<a.length;i++)a[i]=(rows>>i)&1?0:a[i]&~cols
     return {b:a,rows,cols,lines:count[rows]+count[cols]}
   }
   function occupied(b){return b.reduce((a,r)=>a+count[r],0)}
+  // Group observed starting boards by occupancy and room for a 3x3 square.
+  function bucket(b){
+    const n=b.length,full=(1<<n)-1
+    let roomy=false
+    for(let i=2;i<n&&!roomy;i++){
+      const free=full&~(b[i]|b[i-1]|b[i-2])
+      roomy=Boolean(free&(free>>1)&(free>>2))
+    }
+    return n+'/'+Math.floor(occupied(b)*8/(n*n))+'/'+Number(roomy)
+  }
+  function observedMove(old,next){
+    if(!old||old.b.length!==next.b.length)return null
+    let found=null
+    for(let i=0;i<old.hand.length;i++){
+      const s=old.hand[i]
+      if(!s)continue
+      const rest=old.hand.map((v,j)=>j===i?null:v)
+      if(rest.some(Boolean)?rest.join()!==next.hand.join():!next.hand.every(Boolean))continue
+      for(const p of placements(old.b.length,s)){
+        const result=play(old.b,p)
+        if(result && result.b.join()===next.b.join()){
+          if(found)return null // More than one placement explains the clear.
+          found={i,s,x:p.x,y:p.y,...result}
+        }
+      }
+    }
+    return found
+  }
   function consistent(old,next) {
     if(!old||old.b.length!==next.b.length)return true
     if(old.b.join()===next.b.join() && old.hand.join()===next.hand.join())return true
@@ -207,7 +244,7 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent,bucket,observedMove}
 })()
 
 if (typeof module !== 'undefined') module.exports = Rules
@@ -279,8 +316,13 @@ function createStrategy(weights){
     const n=b.length,full=(1<<n)-1
     let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full,wide=0,tall=0
     let turns=0,lastEdge=0,empty=0,used=0
+    let zero=full,one=0,two=0
     for(let i=0;i<n;i++){
       const r=b[i],free=full^r
+      // Count columns with one or two empty cells in parallel.
+      two=(two&r)|(one&free)
+      one=(one&r)|(zero&free)
+      zero&=r
       blocks+=count[r]
       const edge=(r^(r>>1))&(full>>1)
       edges+=count[edge]+(i?count[r^b[i-1]]:0)
@@ -298,11 +340,7 @@ function createStrategy(weights){
       pairs=prev&a
       prev=a
     }
-    for(let x=0;x<n;x++){
-      let total=0
-      for(let y=0;y<n;y++)total+=(b[y]>>x)&1
-      near+=total===n-1?2:total===n-2?1:0
-    }
+    near+=2*count[one]+count[two]
     empty+=n-count[used]
     return -blocks*weights.blocks-edges*weights.edges+near*weights.near+
       Math.min(space,5)*weights.squares+(Math.min(5,wide)+Math.min(5,tall))*weights.bars-
@@ -328,26 +366,26 @@ function createStrategy(weights){
     }
     return sizes
   }
-  function detail(b,library){
+  function detail(b,library,frequencies){
     const holes=regions(b)
-    let diversity=0,mobility=0,large=0
+    let diversity=0,mobility=0,large=0,unavailable=0
     for(const s of library){
       let k=0
       for(const p of placements(b.length,s))if(fits(b,p))k++
       if(k)diversity++
+      else unavailable+=frequencies?.get(s)||0
       if(s==='111/111/111')large=k
       mobility+=Math.log1p(k)
     }
     const penalty=holes.reduce((v,k)=>v+(k===1?6:k===2?3:k===3?1.5:0),0)
     return {diversity,large,free:b.length*b.length-occupied(b),holes,
-      score:quick(b)+(diversity*1.5+mobility*.32-penalty)*weights.detail}
+      score:quick(b)+(diversity*1.5+mobility*.32-penalty)*weights.detail-unavailable}
   }
   function moves(b,hand){
     return hand.map((s,i)=>s?placements(b.length,s).map(p=>({...p,i})):[])
   }
   // Keep the best distinct successor states at the same depth.
   function keep(list,item,width){
-    if(list.length===width&&list.at(-1).value<=item.value)return
     // A board with a different unused piece is a different search state.
     const key=(item.used??0)+':'+item.b.join()
     const j=list.findIndex(v=>v.key===key)
@@ -366,14 +404,20 @@ function createStrategy(weights){
     let beam=[{b,used:0,bonus:0}]
     for(let d=0;d<3;d++){
       const next=[]
+      let winner=null
       for(const node of beam)for(let i=0;i<3;i++)if(!(node.used&(1<<i))){
         for(const p of options[i]){
-          const r=play(node.b,p)
+          const r=play(node.b,p,d>0)
           if(!r)continue
           const bonus=node.bonus+reward(r.lines)
-          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},width)
+          const value=quick(r.b)+bonus
+          if(d===2){
+            if(!winner || value>winner.value)winner={b:r.b,value}
+          }else if(next.length<width || value>next[width-1].value)
+            keep(next,{b:r.b,bonus,used:node.used|(1<<i),value},width)
         }
       }
+      if(d===2)return winner
       if(!next.length)return null
       beam=next
     }
@@ -427,37 +471,58 @@ function createStrategy(weights){
     return {trials,replays}
   }
 
-  function solve({b,hand,history=[],budget=2500}){
+  function solve({b,hand,history=[],outcomes={},endings={},budget=2500}){
     const begin=performance.now(),deadline=begin+budget
     const options=moves(b,hand),depth=hand.filter(Boolean).length
     const hist=Model.pool(history,b),scenarios=Model.scenarios(hist)
     const library=[...new Set([...catalog,...hist.flatMap(h=>h.hand),...hand.filter(Boolean)])]
     let leaves=0,nodes=0,partial=false
-    const best=[],path=[]
-    function walk(board,used,bonus){
-      if(path.length===depth){
+    const best=[],tried=new Map()
+    const steps=Array.from({length:depth},()=>({placement:null,result:null}))
+    function walk(board,used,bonus,level){
+      if(level===depth){
         leaves++
         const value=quick(board)+bonus
-        if(best.length<144||value>best.at(-1).value)
-          keep(best,{b:board,value,bonus,path:path.slice()},144)
+        if(best.length<144 || value>best[143].value){
+          const path=steps.map(({placement:p,result})=>({s:p.s,i:p.i,x:p.x,y:p.y,...result}))
+          keep(best,{b:board,value,bonus,path},144)
+        }
         return
       }
+      // Different piece orders can give exactly the same board and last
+      // piece. A lower bonus cannot improve any continuation of that state.
+      let key
+      if(level===2){
+        key=used+':'+board.join()
+        const previous=tried.get(key)
+        if(previous && previous.bonus>=bonus){leaves+=previous.leaves;return}
+      }
+      const startLeaves=leaves
       for(let i=0;i<hand.length;i++)if(!(used&(1<<i))){
         for(const p of options[i]){
           if(++nodes%2048===0&&performance.now()>begin+budget*.62){partial=true;return}
-          const r=play(board,p)
+          const r=play(board,p,level>0)
           if(!r)continue
-          path.push({s:p.s,i:p.i,x:p.x,y:p.y,...r})
-          walk(r.b,used|(1<<i),bonus+reward(r.lines))
-          path.pop()
+          steps[level].placement=p
+          steps[level].result=r
+          walk(r.b,used|(1<<i),bonus+reward(r.lines),level+1)
           if(partial)return
         }
       }
+      if(key)tried.set(key,{bonus,leaves:leaves-startLeaves})
     }
-    if(depth)walk(b,0,0)
+    if(depth)walk(b,0,0,0)
+    // Penalise boards that cannot accept shapes frequently seen in this décor.
+    const frequencies=new Map()
+    for(const {hand} of hist)for(const s of hand)
+      frequencies.set(s,(frequencies.get(s)||0)+12/(3*(hist.length+12)))
     const finalists=best.map(v=>{
-      const info=detail(v.b,library)
-      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0,horizon:0}
+      const info=detail(v.b,library,frequencies)
+      const group=Rules.bucket(v.b),record=outcomes[group],end= endings[group]
+      // A bounded adjustment, shrunk toward neutral for small samples.
+      const learned=record && record[1]>=8 ? 8*(2*record[0]-record[1])/(record[1]+24) : 0
+      const terminal=end && end[1]>=8 ? 4*(2*end[0]-end[1])/(end[1]+24) : 0
+      return {...v,info,value:info.score+v.bonus+learned+terminal,fail:0,later:0,quality:0,horizon:0}
     }).sort((a,b)=>b.value-a.value).slice(0,10)
     const projection=finalists.length ? project(finalists,scenarios,deadline) :
       {trials:0,replays:0}
@@ -507,7 +572,7 @@ const Rules = (() => {
     if(cache.has(key)) return cache.get(key)
     const p=shape(s), list=[]
     for(let y=0;y<=n-p.h;y++) for(let x=0;x<=n-p.w;x++)
-      list.push({x,y,s,rows:p.rows.map(r=>r<<x)})
+      list.push({x,y,s,columns:((1<<p.w)-1)<<x,rows:p.rows.map(r=>r<<x)})
     cache.set(key,list)
     return list
   }
@@ -516,19 +581,56 @@ const Rules = (() => {
     return true
   }
   // Compute both sets of lines before removing their union.
-  function play(b,p) {
+  function play(b,p,stable=false) {
     if(!fits(b,p))return null
     const a=b.slice(), full=(1<<b.length)-1
-    for(let i=0;i<p.rows.length;i++)a[p.y+i]|=p.rows[i]
-    let cols=full, rows=0
-    for(let i=0;i<a.length;i++){
-      cols&=a[i]
-      if(a[i]===full)rows|=1<<i
+    let rows=0,cols=stable ? p.columns : full
+    for(let i=0;i<p.rows.length;i++){
+      const y=p.y+i
+      a[y]|=p.rows[i]
+      if(a[y]===full)rows|=1<<y
+    }
+    // After a simulated clear, only touched rows and columns can newly fill.
+    if(stable){
+      for(let y=0;cols && y<a.length;y++)cols&=a[y]
+    }else{
+      for(let y=0;y<a.length;y++){
+        cols&=a[y]
+        if(a[y]===full)rows|=1<<y
+      }
     }
     if(cols||rows)for(let i=0;i<a.length;i++)a[i]=(rows>>i)&1?0:a[i]&~cols
     return {b:a,rows,cols,lines:count[rows]+count[cols]}
   }
   function occupied(b){return b.reduce((a,r)=>a+count[r],0)}
+  // Group observed starting boards by occupancy and room for a 3x3 square.
+  function bucket(b){
+    const n=b.length,full=(1<<n)-1
+    let roomy=false
+    for(let i=2;i<n&&!roomy;i++){
+      const free=full&~(b[i]|b[i-1]|b[i-2])
+      roomy=Boolean(free&(free>>1)&(free>>2))
+    }
+    return n+'/'+Math.floor(occupied(b)*8/(n*n))+'/'+Number(roomy)
+  }
+  function observedMove(old,next){
+    if(!old||old.b.length!==next.b.length)return null
+    let found=null
+    for(let i=0;i<old.hand.length;i++){
+      const s=old.hand[i]
+      if(!s)continue
+      const rest=old.hand.map((v,j)=>j===i?null:v)
+      if(rest.some(Boolean)?rest.join()!==next.hand.join():!next.hand.every(Boolean))continue
+      for(const p of placements(old.b.length,s)){
+        const result=play(old.b,p)
+        if(result && result.b.join()===next.b.join()){
+          if(found)return null // More than one placement explains the clear.
+          found={i,s,x:p.x,y:p.y,...result}
+        }
+      }
+    }
+    return found
+  }
   function consistent(old,next) {
     if(!old||old.b.length!==next.b.length)return true
     if(old.b.join()===next.b.join() && old.hand.join()===next.hand.join())return true
@@ -539,7 +641,7 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent,bucket,observedMove}
 })()
 
 if (typeof module !== 'undefined') module.exports = Rules
@@ -816,19 +918,110 @@ const Vision=((Rules)=>{
       }
     }
     if(!g)throw Error('Block travel · montre la grille entière et les trois pièces.')
-    const b=Array(8).fill(0),doubts=[]
-    for(let row=0;row<8;row++)for(let col=0;col<8;col++){
-      let empty=0
-      for(const v of [.25,.5,.75])for(const u of [.25,.5,.75])
-        if(dark(pixel(g.x+(col+u)*g.step,g.y+(row+v)*g.step)))empty++
-      if(empty<=4)b[row]|=1<<col
-      if(empty>1 && empty<8)doubts.push('L'+(row+1)+' C'+(col+1))
+    return readColoredFrame({data,width,height},g,'travel',dark,
+      i=>!backdrop(i) && Math.max(data[i],data[i+1],data[i+2])>100)
+  }
+
+  function third(img){
+    const {data,width,height}=img
+    const dark=i=>data[i]<88 && data[i+1]<28 && data[i+2]<33 && data[i]-data[i+1]>14
+    const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
+    // Locate the continuous top rim, then measure its sides at mid-height.
+    for(let y=1;y<height;y+=2){
+      let left=-1
+      for(let x=0;x<=width;x++){
+        if(x<width && dark(pixel(x,y))){if(left<0)left=x;continue}
+        if(left<0)continue
+        const l=left,size=x-left
+        left=-1
+        if(size<125 || y+size*1.32>=height)continue
+        const mid=Math.floor(l+size*.5)
+        let top=y
+        while(top>0 && y-top<size*.11 && dark(pixel(mid,top-1)))top--
+        if(y-top>size*.10)continue
+        const test=(u,v)=>dark(pixel(l+u*size,top+v*size))
+        const marks=[.12,.32,.5,.68,.88]
+        if(marks.filter(f=>test(f,.009) && test(f,.983) && test(.008,f) && test(.991,f)).length<4 ||
+          marks.filter(f=>!test(f,1.027) && test(f,1.076)).length<4)continue
+        const row=top+size*.5
+        let lo=l+Math.round(.01*size),hi=x-Math.round(.01*size)
+        while(lo>0 && dark(pixel(lo-1,row)))lo--
+        while(hi+1<width && dark(pixel(hi+1,row)))hi++
+        const side=hi-lo+1
+        const g={l:lo,top,size:side,n:10,x:lo+side*.022,y:top+side*.016,step:side*.0954}
+        const empty=i=>data[i]<100 && data[i+1]<36 && data[i+2]<40
+        const tile=i=>{
+          const max=Math.max(data[i],data[i+1],data[i+2]),min=Math.min(data[i],data[i+1],data[i+2])
+          return max>109 && max-min>42
+        }
+        return readColoredFrame(img,g,'third',empty,tile)
+      }
     }
-    if(b.includes(255)||b.reduce((a,r)=>a&r,255))doubts.push('effacement en cours')
-    const pitch=g.step*.45, cy=g.top+g.size*1.285
-    const slots=[.19,.5,.81].map(f=>({x:g.l+g.size*f,y:cy,pitch}))
-    const tile=i=>!backdrop(i) && Math.max(data[i],data[i+1],data[i+2])>100
+    throw Error('Block decor 3 · montre la grille entière et le bac du décor en bois.')
+  }
+
+  // Every wooden tray shape is centred on its slot. Test odd and even
+  // dimensions against the tile faces, ignoring the thin bevels and tray rim.
+  function woodPiece(slot,pixel,tile,doubts,id){
+    const points=[]
+    for(let v=-2.2;v<2.14;v+=.125)for(let u=-2.55;u<2.55;u+=.125){
+      const on=tile(pixel(slot.x+u*slot.pitch,slot.y+v*slot.pitch))
+      points.push({u,v,on})
+    }
+    const ink=points.reduce((sum,p)=>sum+Number(p.on),0)
+    if(ink<14)return null
+    let best
+    for(const w of [4,5])for(const h of [4,5]){
+      const total=Array(w*h).fill(0),on=Array(w*h).fill(0)
+      let error=0,area=0
+      for(const p of points){
+        const x=p.u+w/2,y=p.v+h/2,c=Math.floor(x),r=Math.floor(y)
+        if(c<0||c>=w||r<0||r>=h){if(p.on)error++;continue}
+        if(Math.min(x-c,c+1-x,y-r,r+1-y)<.09)continue
+        const i=r*w+c
+        total[i]++
+        if(p.on){on[i]++;area++}
+      }
+      let l=w,t=h,right=-1,bottom=-1
+      const bits=on.map((k,i)=>{
+        const filled=k*2>total[i]
+        error+=filled ? total[i]-k : k
+        if(filled){
+          const x=i%w,y=Math.floor(i/w)
+          l=Math.min(l,x);right=Math.max(right,x);t=Math.min(t,y);bottom=Math.max(bottom,y)
+        }
+        return filled?'1':'0'
+      })
+      if(right<0 || l+right!==w-1 || t+bottom!==h-1)continue
+      const rows=[]
+      for(let y=t;y<=bottom;y++)rows.push(bits.slice(y*w+l,y*w+right+1).join(''))
+      const mask=rows.join('/'),score=error/Math.max(1,area)
+      if(score>.24 || best && score>=best.score)continue
+      try{if(connected(Rules.shape(mask)))best={mask,score}}catch{}
+    }
+    if(!best)doubts.push('pièce '+(id+1))
+    return best?.mask || null
+  }
+
+  function readColoredFrame({width,height},g,decor,emptyCell,tile){
+    const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
+    const b=Array(g.n).fill(0),doubts=[]
+    const wood=decor==='third'
+    const samples=wood ? [.2,.35,.5,.65,.8] : [.25,.5,.75]
+    const points=samples.length**2
+    for(let row=0;row<g.n;row++)for(let col=0;col<g.n;col++){
+      let empty=0
+      for(const v of samples)for(const u of samples)
+        if(emptyCell(pixel(g.x+(col+u)*g.step,g.y+(row+v)*g.step)))empty++
+      if(empty<points/2)b[row]|=1<<col
+      if(empty>points*.2 && empty<points*.8)doubts.push('L'+(row+1)+' C'+(col+1))
+    }
+    const full=(1<<g.n)-1
+    if(b.includes(full)||b.reduce((a,r)=>a&r,full))doubts.push('effacement en cours')
+    const pitch=g.step*(wood ? .553 : .45), cy=g.top+g.size*(wood?1.187:1.285)
+    const slots=(wood?[.184,.5,.817]:[.19,.5,.81]).map(f=>({x:g.l+g.size*f,y:cy,pitch}))
     const hand=slots.map((slot,i)=>{
+      if(wood)return woodPiece(slot,pixel,tile,doubts,i)
       let l=width,r=-1,t=height,bottom=-1
       for(let y=Math.ceil(cy-2.65*pitch);y<=cy+2.65*pitch;y++)
         for(let x=Math.ceil(slot.x-2.65*pitch);x<=slot.x+2.65*pitch;x++)
@@ -849,11 +1042,12 @@ const Vision=((Rules)=>{
       try{if(connected(Rules.shape(mask)))return mask}catch{}
       doubts.push('pièce '+(i+1));return null
     })
-    if(!hand.some(Boolean))throw Error('Block travel · en attente des pièces.')
-    return {g,b,hand,slots,doubts,end:cy+g.size*.155,decor:'travel'}
+    if(!hand.some(Boolean))throw Error('En attente des pièces du bac.')
+    return {g,b,hand,slots,doubts,end:cy+g.size*(wood ? .145 : .155),decor}
   }
   function read(img,decor){
     if(decor==='travel')return travel(img)
+    if(decor==='third')return third(img)
     const g=locate(img),a=board(img,g)
     let t=pieces(img,g)
     // Native desktop pixels and video frames may have different colour ranges.
@@ -894,12 +1088,12 @@ const Capture=(()=>{
     ctx.drawImage(source,0,0,width,height)
     return Vision.read(ctx.getImageData(0,0,width,height),decor)
   }
-  async function live(read,fail,end){
+  async function live(read,fail,end,interval=350){
     stop()
     const id=epoch
     try{
       if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Partage non disponible. Utilise Chrome ou Edge sur ordinateur, ou importe une image.')
-      const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:5}},audio:false})
+      const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:interval<350?10:5}},audio:false})
       if(id!==epoch){s.getTracks().forEach(t=>t.stop());return}
       stream=s
       const track=s.getVideoTracks()[0]
@@ -911,7 +1105,7 @@ const Capture=(()=>{
         if(track.muted||video.readyState<2){fail('Capture interrompue.');return}
         try{read(frame(video,video.videoWidth,video.videoHeight))}
         catch(e){fail(e.message)}
-      },350)
+      },interval)
     }catch(e){if(id===epoch)end(e.name==='NotAllowedError'?'Partage annulé ou refusé.':e.message)}
   }
   async function still(src,read,fail){

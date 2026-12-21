@@ -1,5 +1,6 @@
 const {contextBridge, ipcRenderer} = require('electron')
 contextBridge.exposeInMainWorld('desktop', {
+  memory: request => ipcRenderer.sendSync('memory',request),
   windowsInput: process.platform === 'win32',
   enable: () => ipcRenderer.invoke('enable'),
   disable: () => ipcRenderer.invoke('disable'),

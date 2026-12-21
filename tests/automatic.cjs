@@ -247,3 +247,35 @@ test('Block travel mesure la position de la barre avant de viser la case',async(
     assert.ok(Math.abs(end.y-lift-outline.center.y)<outline.step*.25)
   }
 })
+
+test('Le décor en bois vérifie la prise et corrige son décalage après apprentissage',async()=>{
+  const base={width:450,height:600,data:execFileSync('python3',['-c',
+    'from PIL import Image; import sys; sys.stdout.buffer.write(Image.open("third-example.png").convert("RGBA").tobytes())'
+  ],{maxBuffer:2000000})}
+  const board=Vision.read(base,'third'),move={i:2,s:'111/111/111',x:7,y:7}
+  const shape=geometry(board,move),rect={left:0,top:0,width:450,height:600}
+  let point,pressed=false,released
+  const lift=2.95*shape.step,shift=.3*shape.step
+  const driver={rect:()=>rect,active:()=>true,position:()=>point,held:()=>pressed,
+    contains:({x,y})=>x>=0 && y>=0 && x<450 && y<600,
+    move(p){point=p},button(down){pressed=down;if(!down)released=point},
+    snapshot(){
+      if(!pressed)return base
+      const data=Buffer.from(base.data),pitch=shape.step*1.12
+      for(const cell of shape.cells){
+        const x=Math.round(point.x+shift+(cell.x-.5)*pitch)
+        const y=Math.round(point.y-lift+(cell.y-.5)*pitch)
+        for(let row=Math.max(0,y+1);row<Math.min(base.height,y+pitch-1);row++){
+          const a=Math.max(0,x+1),b=Math.min(base.width,Math.floor(x+pitch-1))
+          if(b>a)data.fill(Buffer.from([240,178,28,255]),4*(row*450+a),4*(row*450+b))
+        }
+      }
+      return {...base,data}
+    }}
+  for(const tuning of [{},{streak:32,offset:{count:3,dx:-.3,dy:2.95}}]){
+    const measured=await createDrag(driver).play(board,move,tuning)
+    assert.equal(measured.tick,tuning.streak?8:16)
+    assert.ok(Math.abs(released.x+shift-shape.center.x)<shape.step*.25)
+    assert.ok(Math.abs(released.y-lift-shape.center.y)<shape.step*.25)
+  }
+})

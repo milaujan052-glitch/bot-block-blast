@@ -32,7 +32,7 @@ function save(dir,report) {
   // Stage a separate, launchable desktop copy. Never edit the installed bot.
   const app = path.join(dir,'BlocPilot')
   fs.mkdirSync(app)
-  for (const name of ['desktop','src','training','image.png','travel-example.png','Lancer BlocPilot.cmd','Entrainer BlocPilot.cmd']) {
+  for (const name of ['desktop','src','training','image.png','travel-example.png','third-example.png','Lancer BlocPilot.cmd','Entrainer BlocPilot.cmd']) {
     fs.cpSync(path.join(root,name),path.join(app,name),{recursive:true})
   }
   fs.writeFileSync(path.join(app,'src/profile.js'),profileSource(report.candidate))

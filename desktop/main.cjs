@@ -32,6 +32,24 @@ app.whenReady().then(() => {
       return action(arg)
     })
   }
+  // A synchronous commit returns before the next gesture or window close.
+  let memory
+  ipcMain.on('memory',(event,{decor,action,position,move,motion,legacy,epoch,result})=>{
+    if(!fromPanel(event.senderFrame)){event.returnValue={error:true};return}
+    try {
+      memory ||= require('./memory.cjs').openMemory(path.join(app.getPath('userData'),'parties.sqlite'))
+      if(action==='plan'){
+        event.returnValue=memory.plan(decor,position,epoch,result) || null
+        return
+      }
+      if(action==='observe'||action==='blocked')memory.observe(decor,position,move,motion,action==='blocked')
+      else if(action==='import')memory.importLegacy(legacy)
+      else if(action==='won'||action==='lost')memory.finish(decor,action)
+      else if(action==='slow')memory.slow(decor,move.s+'@'+move.i)
+      else if(action!=='load')throw Error('Action inconnue')
+      event.returnValue=memory.load(decor)
+    } catch {event.returnValue={error:true}}
+  })
   handle('pin', enabled => {
     panel.setAlwaysOnTop(enabled === true)
     return panel.isAlwaysOnTop()
@@ -70,12 +88,11 @@ app.whenReady().then(() => {
       return error.message
     }
   })
-  handle('play', async ({position, move}) => {
+  handle('play', async ({position, move, tuning}) => {
     const active = player
     if (!active) return 'Jeu automatique arrêté.'
     try {
-      await active.play(position, move)
-      return null
+      return {motion:await active.play(position, move, tuning)}
     } catch (error) {
       if (active === player && error.code === 'RECHECK') return {retry:true, reason:error.message}
       if (active === player) disable()

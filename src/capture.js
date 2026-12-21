@@ -19,12 +19,12 @@ const Capture=(()=>{
     ctx.drawImage(source,0,0,width,height)
     return Vision.read(ctx.getImageData(0,0,width,height),decor)
   }
-  async function live(read,fail,end){
+  async function live(read,fail,end,interval=350){
     stop()
     const id=epoch
     try{
       if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Partage non disponible. Utilise Chrome ou Edge sur ordinateur, ou importe une image.')
-      const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:5}},audio:false})
+      const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:interval<350?10:5}},audio:false})
       if(id!==epoch){s.getTracks().forEach(t=>t.stop());return}
       stream=s
       const track=s.getVideoTracks()[0]
@@ -36,7 +36,7 @@ const Capture=(()=>{
         if(track.muted||video.readyState<2){fail('Capture interrompue.');return}
         try{read(frame(video,video.videoWidth,video.videoHeight))}
         catch(e){fail(e.message)}
-      },350)
+      },interval)
     }catch(e){if(id===epoch)end(e.name==='NotAllowedError'?'Partage annulé ou refusé.':e.message)}
   }
   async function still(src,read,fail){

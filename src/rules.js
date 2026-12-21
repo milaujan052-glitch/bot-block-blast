@@ -28,7 +28,7 @@ const Rules = (() => {
     if(cache.has(key)) return cache.get(key)
     const p=shape(s), list=[]
     for(let y=0;y<=n-p.h;y++) for(let x=0;x<=n-p.w;x++)
-      list.push({x,y,s,rows:p.rows.map(r=>r<<x)})
+      list.push({x,y,s,columns:((1<<p.w)-1)<<x,rows:p.rows.map(r=>r<<x)})
     cache.set(key,list)
     return list
   }
@@ -37,19 +37,56 @@ const Rules = (() => {
     return true
   }
   // Compute both sets of lines before removing their union.
-  function play(b,p) {
+  function play(b,p,stable=false) {
     if(!fits(b,p))return null
     const a=b.slice(), full=(1<<b.length)-1
-    for(let i=0;i<p.rows.length;i++)a[p.y+i]|=p.rows[i]
-    let cols=full, rows=0
-    for(let i=0;i<a.length;i++){
-      cols&=a[i]
-      if(a[i]===full)rows|=1<<i
+    let rows=0,cols=stable ? p.columns : full
+    for(let i=0;i<p.rows.length;i++){
+      const y=p.y+i
+      a[y]|=p.rows[i]
+      if(a[y]===full)rows|=1<<y
+    }
+    // After a simulated clear, only touched rows and columns can newly fill.
+    if(stable){
+      for(let y=0;cols && y<a.length;y++)cols&=a[y]
+    }else{
+      for(let y=0;y<a.length;y++){
+        cols&=a[y]
+        if(a[y]===full)rows|=1<<y
+      }
     }
     if(cols||rows)for(let i=0;i<a.length;i++)a[i]=(rows>>i)&1?0:a[i]&~cols
     return {b:a,rows,cols,lines:count[rows]+count[cols]}
   }
   function occupied(b){return b.reduce((a,r)=>a+count[r],0)}
+  // Group observed starting boards by occupancy and room for a 3x3 square.
+  function bucket(b){
+    const n=b.length,full=(1<<n)-1
+    let roomy=false
+    for(let i=2;i<n&&!roomy;i++){
+      const free=full&~(b[i]|b[i-1]|b[i-2])
+      roomy=Boolean(free&(free>>1)&(free>>2))
+    }
+    return n+'/'+Math.floor(occupied(b)*8/(n*n))+'/'+Number(roomy)
+  }
+  function observedMove(old,next){
+    if(!old||old.b.length!==next.b.length)return null
+    let found=null
+    for(let i=0;i<old.hand.length;i++){
+      const s=old.hand[i]
+      if(!s)continue
+      const rest=old.hand.map((v,j)=>j===i?null:v)
+      if(rest.some(Boolean)?rest.join()!==next.hand.join():!next.hand.every(Boolean))continue
+      for(const p of placements(old.b.length,s)){
+        const result=play(old.b,p)
+        if(result && result.b.join()===next.b.join()){
+          if(found)return null // More than one placement explains the clear.
+          found={i,s,x:p.x,y:p.y,...result}
+        }
+      }
+    }
+    return found
+  }
   function consistent(old,next) {
     if(!old||old.b.length!==next.b.length)return true
     if(old.b.join()===next.b.join() && old.hand.join()===next.hand.join())return true
@@ -60,7 +97,7 @@ const Rules = (() => {
       return placements(old.b.length,s).some(p=>play(old.b,p)?.b.join()===next.b.join())
     })
   }
-  return {shape,placements,play,fits,catalog,count,occupied,consistent}
+  return {shape,placements,play,fits,catalog,count,occupied,consistent,bucket,observedMove}
 })()
 
 if (typeof module !== 'undefined') module.exports = Rules

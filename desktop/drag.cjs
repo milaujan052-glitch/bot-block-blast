@@ -105,7 +105,10 @@ function createDrag(driver) {
     release()
   }
 
-  async function play(position, move) {
+  async function play(position, move, tuning={}) {
+    const started=Date.now()
+    const level=Math.min(4,Math.max(0,Math.floor((Number(tuning?.streak)||0)/8)))
+    const tick=16-level*2
     if (stopped || busy) throw Error('Commande indisponible.')
     busy = true
     try {
@@ -134,7 +137,7 @@ function createDrag(driver) {
         for (let i=1; i<=steps; i++) {
           const f=i/steps
           go({x:Math.round(start.x+(to.x-start.x)*f), y:Math.round(start.y+(to.y-start.y)*f)})
-          await delay(16)
+          await delay(tick)
         }
         check()
       }
@@ -161,7 +164,16 @@ function createDrag(driver) {
       // at a 59 px pitch. Scale this initial estimate, then use visual feedback.
       const travel = frame.decor === 'travel'
       const probe = {x:frame.g.x+frame.g.step*4,y:frame.g.y+frame.g.step*7}
-      const goal = screenPoint(travel ? probe : {x:shape.center.x, y:shape.center.y + 3.4*shape.step})
+      const wood = frame.decor === 'third'
+      // The wooden game lifts a held piece about 110 px at a 39 px pitch.
+      const lift = wood ? 2.8 : 3.4
+      const fallback = travel ? probe : {x:shape.center.x, y:shape.center.y+lift*shape.step}
+      const learned=tuning?.offset
+      const known=learned?.count>=3 && Math.abs(learned.dx)<=3 && Math.abs(learned.dy)<=7
+      const estimate=known && {x:shape.center.x+learned.dx*shape.step,
+        y:shape.center.y+learned.dy*shape.step}
+      const useOffset=known && driver.contains(screenPoint(estimate))
+      const goal=screenPoint(useOffset ? estimate : fallback)
       for (let n=0; n<=22; n++) {
         const sample = {x:Math.round(start.x+(goal.x-start.x)*n/22),
                         y:Math.round(start.y+(goal.y-start.y)*n/22)}
@@ -174,12 +186,12 @@ function createDrag(driver) {
       driver.button(true)
       down = true
       await delay(travel ? 180 : 110)
-      if(travel){
+      if(travel || wood){
         // Cross the drag threshold gradually while the left button is down.
         await glide({x:start.x,y:start.y-Math.round(shape.step*.35)},6)
       }
       await glide(goal, 22)
-      if (travel) {
+      if (travel && !useOffset) {
         // Measure the enlarged piece away from the tray, including sideways
         // displacement when pickup is off-centre. Only then approach the target.
         await delay(160)
@@ -203,22 +215,26 @@ function createDrag(driver) {
       for (let attempt=0; attempt<4; attempt++) {
         await delay(160)
         check()
-        const held = (travel ? travelHeld : locateHeld)(before, driver.snapshot(rect), shape)
+        const after = driver.snapshot(rect)
+        const held = travel ? travelHeld(before,after,shape) : locateHeld(before,after,shape,wood ? 1.12 : 1)
         if (!held) break
         // Centre more precisely if the preview sits on the edge of a valid snap.
         const nearCenter = Math.max(Math.abs(held.x),Math.abs(held.y)) < shape.step*.2
         if (held.aligned && (nearCenter || attempt >= 2)) {
           check()
+          const measured={dx:(point.x-rect.left-shape.center.x)/shape.step,
+            dy:(point.y-rect.top-shape.center.y)/shape.step,corrections:attempt,
+            elapsed:Date.now()-started,tick}
           release()
           // Keep the game cursor clear of the board and tray during recognition.
           await delay(110)
           check()
           const park = screenPoint({x:frame.g.l+frame.g.size*.45, y:frame.g.top-0.75*shape.step})
           if (driver.contains(park) && !driver.held()) go(park)
-          return
+          return measured
         }
         const next = {x:Math.round(point.x-held.x), y:Math.round(point.y-held.y)}
-        if ((!travel && next.y>start.y) || !driver.contains(next)) break
+        if ((!travel && !wood && next.y>start.y) || !driver.contains(next)) break
         await glide(next, 7)
       }
       await glide(start, 18)

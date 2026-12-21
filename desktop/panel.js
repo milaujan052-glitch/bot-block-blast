@@ -9,10 +9,55 @@ let worker = null
 let move = null
 let previous = null
 let historyList = []
-try {
-  const saved = JSON.parse(localStorage.getItem('blocpilot-hands') || '[]')
-  historyList = saved.filter(h => h.hand.length === 3 && h.hand.every(s => Rules.shape(s)))
-} catch { historyList = [] }
+let experience={outcomes:{},calibration:{},streak:0}
+let verifiedFrame=null
+let pendingSearch=null
+let activeDecor='classic'
+
+function memory(action,frame,move,motion,legacy){
+  const position=frame && {b:frame.b,hand:frame.hand}
+  const data=desktop.memory({decor:activeDecor,action,position,move,motion,legacy})
+  if(data.error){
+    historyList=[]
+    experience={outcomes:{},calibration:{},streak:0}
+    el('learning').textContent='Mémoire indisponible sur le disque'
+    return
+  }
+  experience=data
+  historyList=data.history
+  el('learning').textContent=data.hands+' tirages · vitesse '+(1+Math.floor(data.streak/8))+'/5'
+}
+function observe(frame,placed,motion){
+  if(source==='Direct' && !frame.doubts.length)memory('observe',frame,placed,motion)
+}
+function cancelPrediction(){
+  pendingSearch?.job?.terminate()
+  pendingSearch=null
+}
+function searchInput(frame){
+  return {b:frame.b,hand:frame.hand,history:historyList,outcomes:experience.outcomes,endings:experience.endings}
+}
+function cachedPlan(frame,result){
+  if(source!=='Direct' || frame.doubts?.length || !experience.history)return null
+  const completed=Object.values(experience.outcomes).reduce((n,[,total])=>n+total,0)
+  const epoch=[Math.floor(experience.hands/4),Math.floor(completed/4),JSON.stringify(experience.endings)].join('|')
+  const position={b:frame.b,hand:frame.hand}
+  const cached=desktop.memory({decor:activeDecor,action:'plan',position,epoch,result})
+  return cached?.plans ? cached : null
+}
+function predictNext(frame,placement){
+  if(pendingSearch || frame.hand.filter(Boolean).length<2)return
+  const next={b:placement.b,hand:frame.hand.map((s,i)=>i===placement.i?null:s)}
+  const key=JSON.stringify([activeDecor,next.b,next.hand])
+  const result=cachedPlan(next)
+  if(result){pendingSearch={key,result};return}
+  const job=new Worker('search.js')
+  const prediction={job,key,result:null}
+  pendingSearch=prediction
+  job.onmessage=e=>{prediction.result=e.data;job.terminate()}
+  job.onerror=()=>{if(pendingSearch===prediction)cancelPrediction()}
+  job.postMessage(searchInput(next))
+}
 let lastFrame = null
 let stableKey = ''
 let repeats = 0
@@ -21,7 +66,14 @@ let generation = 0
 const automation = createAutomation(desktop, (active, message) => {
   el('auto').checked = active
   el('autoState').textContent = message
-}, globalThis, rememberHand)
+}, globalThis, undefined, {
+  tuning: move=>({streak:experience.streak,offset:experience.calibration[move.s+'@'+move.i]}),
+  slow: move=>memory('slow',null,move),
+  confirm: (before,move,after,motion)=>{
+    observe(after,move,motion)
+    verifiedFrame=after
+  }
+})
 el('automatic').hidden = !desktop.windowsInput
 el('auto').onchange = () => {
   if (el('auto').checked) {
@@ -81,7 +133,7 @@ function paint(frame) {
   }
   const {g,end} = frame
   const side = g.size
-  const trayHeight = Math.round(side * (frame.decor==='travel' ? .31 : .22))
+  const trayHeight = Math.round(side * (frame.decor==='third' ? .29 : frame.decor==='travel' ? .31 : .22))
   const gap = Math.round(side * .025)
   const trayY = side + gap
   preview.width = side
@@ -116,6 +168,7 @@ function clearAdvice(title, detail = '') {
 function suggest(result) {
   const plan = result.plans[0]
   if (!plan) {
+    if(!result.partial && source==='Direct' && !previous.doubts.length)memory('blocked',previous)
     if (automation.active()) automation.off('Aucun coup complet. Mode conseil.')
     el('status').textContent = 'Résultat'
     el('move').textContent = result.partial ? 'Calcul limité' : 'Tirage bloqué'
@@ -144,18 +197,29 @@ function suggest(result) {
 
 function analyze(frame) {
   clearAdvice('Calcul en cours…')
-  previous = frame
-  if (!automation.active() && source !== 'Exemple' && frame.hand.every(Boolean)) {
-    const recorded = historyList.at(-1)?.key === JSON.stringify([frame.b, frame.hand])
-    el('remember').hidden = false
-    el('remember').disabled = recorded
-    el('remember').textContent = recorded ? 'Tirage mémorisé' : 'Mémoriser ce tirage'
+  if(frame!==verifiedFrame)observe(frame,Rules.observedMove(previous,frame))
+  verifiedFrame=null
+  previous=frame
+  if (source==='Image' && frame.hand.every(Boolean) && !frame.doubts.length){
+    el('remember').hidden=false
+    el('remember').disabled=false
   }
-  const job = worker = new Worker('search.js')
+  const key=JSON.stringify([activeDecor,frame.b,frame.hand])
+  if(pendingSearch?.key!==key)cancelPrediction()
+  const prediction=pendingSearch
+  pendingSearch=null
+  const result=prediction?.result || (!prediction && cachedPlan(frame))
+  if(result){
+    if(prediction?.job)cachedPlan(frame,result)
+    suggest(result)
+    return
+  }
+  const job=worker=prediction?.job || new Worker('search.js')
   job.onmessage = event => {
     if (job !== worker) return
     job.terminate()
     worker = null
+    cachedPlan(frame,event.data)
     suggest(event.data)
   }
   job.onerror = () => {
@@ -163,7 +227,7 @@ function analyze(frame) {
     resetAutomatic()
     clearAdvice('Calcul interrompu', 'Relance l’analyse.')
   }
-  job.postMessage({b:frame.b, hand:frame.hand, history:historyList})
+  if(!prediction)job.postMessage(searchInput(frame))
 }
 
 function accept(frame) {
@@ -182,13 +246,16 @@ function accept(frame) {
   const threshold = source === 'Direct' ? 3 : 1
   if (key !== stableKey) {
     stableKey = key
-    repeats = 0
+    repeats = frame===verifiedFrame ? threshold-1 : 0
     clearAdvice('Lecture en cours…')
   }
   paint(frame)
   if (++repeats < threshold) return
   if (repeats > threshold) {
-    if (move && automation.active()) automation.play(frame, move)
+    if(move && automation.active()){
+      predictNext(frame,move)
+      automation.play(frame,move)
+    }
     // Let brief animations finish before asking for a manual confirmation.
     if (repeats === 6 && source === 'Direct' && !automation.active() && !move && !worker &&
         (frame.doubts.length || !Rules.consistent(previous, frame))) {
@@ -227,8 +294,11 @@ function setMode() {
 
 function stop(reason) {
   generation++
+  cancelPrediction()
+  verifiedFrame=null
   resetAutomatic()
   Capture.stop()
+  el('outcome').hidden=true
   paused = true
   setMode()
   clearAdvice('En pause', reason || 'Capture et calcul arrêtés.')
@@ -239,19 +309,22 @@ function stop(reason) {
 
 function start(mode) {
   generation++
+  cancelPrediction()
+  verifiedFrame=null
   resetAutomatic()
   Capture.stop()
   source = mode
   previous = lastFrame = null
   stableKey = ''
   paused = false
+  el('outcome').hidden=mode!=='Direct'
   setMode()
   preview.width = 0
   clearAdvice('Lecture en cours…')
   if (mode === 'Direct') {
-    Capture.live(accept, failure, stop)
+    Capture.live(accept, failure, stop,150)
   } else {
-    const url = mode === 'Image' ? URL.createObjectURL(imported) : (el('decor').value==='travel' ? '../travel-example.png' : '../image.png')
+    const url = mode === 'Image' ? URL.createObjectURL(imported) : ({classic:'../image.png',travel:'../travel-example.png',third:'../third-example.png'})[activeDecor]
     Capture.still(url, accept, failure)
   }
 }
@@ -295,24 +368,18 @@ el('pin').onchange = async event => {
   try { box.checked = await desktop.pin(box.checked) }
   finally { box.disabled = false }
 }
-function rememberHand({b, hand}) {
-  const key = JSON.stringify([b, hand])
-  if (historyList.at(-1)?.key === key) return
-  const observation = {key, hand, n:b.length, fill:Rules.occupied(b)/(b.length*b.length)}
-  historyList = historyList.concat(observation).slice(-500)
-  el('remember').disabled = true
-  try {
-    localStorage.setItem('blocpilot-hands', JSON.stringify(historyList))
-    el('remember').textContent = 'Tirage mémorisé'
-  } catch {
-    el('remember').textContent = 'Mémorisé pour la session'
-  }
+el('remember').onclick = () => {
+  memory('observe',previous)
+  el('remember').disabled=true
 }
-el('remember').onclick = () => rememberHand(previous)
 el('confirm').onclick = () => analyze(lastFrame)
 el('decor').onchange = () => {
   resetAutomatic()
-  Capture.setDecor(el('decor').value)
+  cancelPrediction()
+  activeDecor=el('decor').value
+  verifiedFrame=null
+  memory('load')
+  Capture.setDecor(activeDecor)
   previous=lastFrame=null
   stableKey=''
   clearAdvice('Lecture en cours…')
@@ -339,4 +406,15 @@ el('file').onchange = event => {
   start('Image')
 }
 window.addEventListener('pagehide', () => stop())
+for(const outcome of ['won','lost'])el(outcome).onclick=()=>{
+  if(source==='Direct' && !paused){
+    memory(outcome)
+    stop('Résultat de la partie enregistré.')
+  }
+}
+try {
+  const legacy=JSON.parse(localStorage.getItem('blocpilot-hands')||'[]')
+  if(legacy.length)memory('import',null,null,null,legacy)
+}catch{}
+memory('load')
 start('Exemple')

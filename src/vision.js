@@ -213,19 +213,110 @@ const Vision=((Rules)=>{
       }
     }
     if(!g)throw Error('Block travel · montre la grille entière et les trois pièces.')
-    const b=Array(8).fill(0),doubts=[]
-    for(let row=0;row<8;row++)for(let col=0;col<8;col++){
-      let empty=0
-      for(const v of [.25,.5,.75])for(const u of [.25,.5,.75])
-        if(dark(pixel(g.x+(col+u)*g.step,g.y+(row+v)*g.step)))empty++
-      if(empty<=4)b[row]|=1<<col
-      if(empty>1 && empty<8)doubts.push('L'+(row+1)+' C'+(col+1))
+    return readColoredFrame({data,width,height},g,'travel',dark,
+      i=>!backdrop(i) && Math.max(data[i],data[i+1],data[i+2])>100)
+  }
+
+  function third(img){
+    const {data,width,height}=img
+    const dark=i=>data[i]<88 && data[i+1]<28 && data[i+2]<33 && data[i]-data[i+1]>14
+    const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
+    // Locate the continuous top rim, then measure its sides at mid-height.
+    for(let y=1;y<height;y+=2){
+      let left=-1
+      for(let x=0;x<=width;x++){
+        if(x<width && dark(pixel(x,y))){if(left<0)left=x;continue}
+        if(left<0)continue
+        const l=left,size=x-left
+        left=-1
+        if(size<125 || y+size*1.32>=height)continue
+        const mid=Math.floor(l+size*.5)
+        let top=y
+        while(top>0 && y-top<size*.11 && dark(pixel(mid,top-1)))top--
+        if(y-top>size*.10)continue
+        const test=(u,v)=>dark(pixel(l+u*size,top+v*size))
+        const marks=[.12,.32,.5,.68,.88]
+        if(marks.filter(f=>test(f,.009) && test(f,.983) && test(.008,f) && test(.991,f)).length<4 ||
+          marks.filter(f=>!test(f,1.027) && test(f,1.076)).length<4)continue
+        const row=top+size*.5
+        let lo=l+Math.round(.01*size),hi=x-Math.round(.01*size)
+        while(lo>0 && dark(pixel(lo-1,row)))lo--
+        while(hi+1<width && dark(pixel(hi+1,row)))hi++
+        const side=hi-lo+1
+        const g={l:lo,top,size:side,n:10,x:lo+side*.022,y:top+side*.016,step:side*.0954}
+        const empty=i=>data[i]<100 && data[i+1]<36 && data[i+2]<40
+        const tile=i=>{
+          const max=Math.max(data[i],data[i+1],data[i+2]),min=Math.min(data[i],data[i+1],data[i+2])
+          return max>109 && max-min>42
+        }
+        return readColoredFrame(img,g,'third',empty,tile)
+      }
     }
-    if(b.includes(255)||b.reduce((a,r)=>a&r,255))doubts.push('effacement en cours')
-    const pitch=g.step*.45, cy=g.top+g.size*1.285
-    const slots=[.19,.5,.81].map(f=>({x:g.l+g.size*f,y:cy,pitch}))
-    const tile=i=>!backdrop(i) && Math.max(data[i],data[i+1],data[i+2])>100
+    throw Error('Block decor 3 · montre la grille entière et le bac du décor en bois.')
+  }
+
+  // Every wooden tray shape is centred on its slot. Test odd and even
+  // dimensions against the tile faces, ignoring the thin bevels and tray rim.
+  function woodPiece(slot,pixel,tile,doubts,id){
+    const points=[]
+    for(let v=-2.2;v<2.14;v+=.125)for(let u=-2.55;u<2.55;u+=.125){
+      const on=tile(pixel(slot.x+u*slot.pitch,slot.y+v*slot.pitch))
+      points.push({u,v,on})
+    }
+    const ink=points.reduce((sum,p)=>sum+Number(p.on),0)
+    if(ink<14)return null
+    let best
+    for(const w of [4,5])for(const h of [4,5]){
+      const total=Array(w*h).fill(0),on=Array(w*h).fill(0)
+      let error=0,area=0
+      for(const p of points){
+        const x=p.u+w/2,y=p.v+h/2,c=Math.floor(x),r=Math.floor(y)
+        if(c<0||c>=w||r<0||r>=h){if(p.on)error++;continue}
+        if(Math.min(x-c,c+1-x,y-r,r+1-y)<.09)continue
+        const i=r*w+c
+        total[i]++
+        if(p.on){on[i]++;area++}
+      }
+      let l=w,t=h,right=-1,bottom=-1
+      const bits=on.map((k,i)=>{
+        const filled=k*2>total[i]
+        error+=filled ? total[i]-k : k
+        if(filled){
+          const x=i%w,y=Math.floor(i/w)
+          l=Math.min(l,x);right=Math.max(right,x);t=Math.min(t,y);bottom=Math.max(bottom,y)
+        }
+        return filled?'1':'0'
+      })
+      if(right<0 || l+right!==w-1 || t+bottom!==h-1)continue
+      const rows=[]
+      for(let y=t;y<=bottom;y++)rows.push(bits.slice(y*w+l,y*w+right+1).join(''))
+      const mask=rows.join('/'),score=error/Math.max(1,area)
+      if(score>.24 || best && score>=best.score)continue
+      try{if(connected(Rules.shape(mask)))best={mask,score}}catch{}
+    }
+    if(!best)doubts.push('pièce '+(id+1))
+    return best?.mask || null
+  }
+
+  function readColoredFrame({width,height},g,decor,emptyCell,tile){
+    const pixel=(x,y)=>4*(Math.floor(y)*width+Math.floor(x))
+    const b=Array(g.n).fill(0),doubts=[]
+    const wood=decor==='third'
+    const samples=wood ? [.2,.35,.5,.65,.8] : [.25,.5,.75]
+    const points=samples.length**2
+    for(let row=0;row<g.n;row++)for(let col=0;col<g.n;col++){
+      let empty=0
+      for(const v of samples)for(const u of samples)
+        if(emptyCell(pixel(g.x+(col+u)*g.step,g.y+(row+v)*g.step)))empty++
+      if(empty<points/2)b[row]|=1<<col
+      if(empty>points*.2 && empty<points*.8)doubts.push('L'+(row+1)+' C'+(col+1))
+    }
+    const full=(1<<g.n)-1
+    if(b.includes(full)||b.reduce((a,r)=>a&r,full))doubts.push('effacement en cours')
+    const pitch=g.step*(wood ? .553 : .45), cy=g.top+g.size*(wood?1.187:1.285)
+    const slots=(wood?[.184,.5,.817]:[.19,.5,.81]).map(f=>({x:g.l+g.size*f,y:cy,pitch}))
     const hand=slots.map((slot,i)=>{
+      if(wood)return woodPiece(slot,pixel,tile,doubts,i)
       let l=width,r=-1,t=height,bottom=-1
       for(let y=Math.ceil(cy-2.65*pitch);y<=cy+2.65*pitch;y++)
         for(let x=Math.ceil(slot.x-2.65*pitch);x<=slot.x+2.65*pitch;x++)
@@ -246,11 +337,12 @@ const Vision=((Rules)=>{
       try{if(connected(Rules.shape(mask)))return mask}catch{}
       doubts.push('pièce '+(i+1));return null
     })
-    if(!hand.some(Boolean))throw Error('Block travel · en attente des pièces.')
-    return {g,b,hand,slots,doubts,end:cy+g.size*.155,decor:'travel'}
+    if(!hand.some(Boolean))throw Error('En attente des pièces du bac.')
+    return {g,b,hand,slots,doubts,end:cy+g.size*(wood ? .145 : .155),decor}
   }
   function read(img,decor){
     if(decor==='travel')return travel(img)
+    if(decor==='third')return third(img)
     const g=locate(img),a=board(img,g)
     let t=pieces(img,g)
     // Native desktop pixels and video frames may have different colour ranges.

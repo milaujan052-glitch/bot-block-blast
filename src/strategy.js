@@ -5,8 +5,13 @@ function createStrategy(weights){
     const n=b.length,full=(1<<n)-1
     let edges=0,near=0,blocks=0,space=0,pairs=full,prev=full,wide=0,tall=0
     let turns=0,lastEdge=0,empty=0,used=0
+    let zero=full,one=0,two=0
     for(let i=0;i<n;i++){
       const r=b[i],free=full^r
+      // Count columns with one or two empty cells in parallel.
+      two=(two&r)|(one&free)
+      one=(one&r)|(zero&free)
+      zero&=r
       blocks+=count[r]
       const edge=(r^(r>>1))&(full>>1)
       edges+=count[edge]+(i?count[r^b[i-1]]:0)
@@ -24,11 +29,7 @@ function createStrategy(weights){
       pairs=prev&a
       prev=a
     }
-    for(let x=0;x<n;x++){
-      let total=0
-      for(let y=0;y<n;y++)total+=(b[y]>>x)&1
-      near+=total===n-1?2:total===n-2?1:0
-    }
+    near+=2*count[one]+count[two]
     empty+=n-count[used]
     return -blocks*weights.blocks-edges*weights.edges+near*weights.near+
       Math.min(space,5)*weights.squares+(Math.min(5,wide)+Math.min(5,tall))*weights.bars-
@@ -54,26 +55,26 @@ function createStrategy(weights){
     }
     return sizes
   }
-  function detail(b,library){
+  function detail(b,library,frequencies){
     const holes=regions(b)
-    let diversity=0,mobility=0,large=0
+    let diversity=0,mobility=0,large=0,unavailable=0
     for(const s of library){
       let k=0
       for(const p of placements(b.length,s))if(fits(b,p))k++
       if(k)diversity++
+      else unavailable+=frequencies?.get(s)||0
       if(s==='111/111/111')large=k
       mobility+=Math.log1p(k)
     }
     const penalty=holes.reduce((v,k)=>v+(k===1?6:k===2?3:k===3?1.5:0),0)
     return {diversity,large,free:b.length*b.length-occupied(b),holes,
-      score:quick(b)+(diversity*1.5+mobility*.32-penalty)*weights.detail}
+      score:quick(b)+(diversity*1.5+mobility*.32-penalty)*weights.detail-unavailable}
   }
   function moves(b,hand){
     return hand.map((s,i)=>s?placements(b.length,s).map(p=>({...p,i})):[])
   }
   // Keep the best distinct successor states at the same depth.
   function keep(list,item,width){
-    if(list.length===width&&list.at(-1).value<=item.value)return
     // A board with a different unused piece is a different search state.
     const key=(item.used??0)+':'+item.b.join()
     const j=list.findIndex(v=>v.key===key)
@@ -92,14 +93,20 @@ function createStrategy(weights){
     let beam=[{b,used:0,bonus:0}]
     for(let d=0;d<3;d++){
       const next=[]
+      let winner=null
       for(const node of beam)for(let i=0;i<3;i++)if(!(node.used&(1<<i))){
         for(const p of options[i]){
-          const r=play(node.b,p)
+          const r=play(node.b,p,d>0)
           if(!r)continue
           const bonus=node.bonus+reward(r.lines)
-          keep(next,{b:r.b,bonus,used:node.used|(1<<i),value:quick(r.b)+bonus},width)
+          const value=quick(r.b)+bonus
+          if(d===2){
+            if(!winner || value>winner.value)winner={b:r.b,value}
+          }else if(next.length<width || value>next[width-1].value)
+            keep(next,{b:r.b,bonus,used:node.used|(1<<i),value},width)
         }
       }
+      if(d===2)return winner
       if(!next.length)return null
       beam=next
     }
@@ -153,37 +160,58 @@ function createStrategy(weights){
     return {trials,replays}
   }
 
-  function solve({b,hand,history=[],budget=2500}){
+  function solve({b,hand,history=[],outcomes={},endings={},budget=2500}){
     const begin=performance.now(),deadline=begin+budget
     const options=moves(b,hand),depth=hand.filter(Boolean).length
     const hist=Model.pool(history,b),scenarios=Model.scenarios(hist)
     const library=[...new Set([...catalog,...hist.flatMap(h=>h.hand),...hand.filter(Boolean)])]
     let leaves=0,nodes=0,partial=false
-    const best=[],path=[]
-    function walk(board,used,bonus){
-      if(path.length===depth){
+    const best=[],tried=new Map()
+    const steps=Array.from({length:depth},()=>({placement:null,result:null}))
+    function walk(board,used,bonus,level){
+      if(level===depth){
         leaves++
         const value=quick(board)+bonus
-        if(best.length<144||value>best.at(-1).value)
-          keep(best,{b:board,value,bonus,path:path.slice()},144)
+        if(best.length<144 || value>best[143].value){
+          const path=steps.map(({placement:p,result})=>({s:p.s,i:p.i,x:p.x,y:p.y,...result}))
+          keep(best,{b:board,value,bonus,path},144)
+        }
         return
       }
+      // Different piece orders can give exactly the same board and last
+      // piece. A lower bonus cannot improve any continuation of that state.
+      let key
+      if(level===2){
+        key=used+':'+board.join()
+        const previous=tried.get(key)
+        if(previous && previous.bonus>=bonus){leaves+=previous.leaves;return}
+      }
+      const startLeaves=leaves
       for(let i=0;i<hand.length;i++)if(!(used&(1<<i))){
         for(const p of options[i]){
           if(++nodes%2048===0&&performance.now()>begin+budget*.62){partial=true;return}
-          const r=play(board,p)
+          const r=play(board,p,level>0)
           if(!r)continue
-          path.push({s:p.s,i:p.i,x:p.x,y:p.y,...r})
-          walk(r.b,used|(1<<i),bonus+reward(r.lines))
-          path.pop()
+          steps[level].placement=p
+          steps[level].result=r
+          walk(r.b,used|(1<<i),bonus+reward(r.lines),level+1)
           if(partial)return
         }
       }
+      if(key)tried.set(key,{bonus,leaves:leaves-startLeaves})
     }
-    if(depth)walk(b,0,0)
+    if(depth)walk(b,0,0,0)
+    // Penalise boards that cannot accept shapes frequently seen in this décor.
+    const frequencies=new Map()
+    for(const {hand} of hist)for(const s of hand)
+      frequencies.set(s,(frequencies.get(s)||0)+12/(3*(hist.length+12)))
     const finalists=best.map(v=>{
-      const info=detail(v.b,library)
-      return {...v,info,value:info.score+v.bonus,fail:0,later:0,quality:0,horizon:0}
+      const info=detail(v.b,library,frequencies)
+      const group=Rules.bucket(v.b),record=outcomes[group],end= endings[group]
+      // A bounded adjustment, shrunk toward neutral for small samples.
+      const learned=record && record[1]>=8 ? 8*(2*record[0]-record[1])/(record[1]+24) : 0
+      const terminal=end && end[1]>=8 ? 4*(2*end[0]-end[1])/(end[1]+24) : 0
+      return {...v,info,value:info.score+v.bonus+learned+terminal,fail:0,later:0,quality:0,horizon:0}
     }).sort((a,b)=>b.value-a.value).slice(0,10)
     const projection=finalists.length ? project(finalists,scenarios,deadline) :
       {trials:0,replays:0}

@@ -15,7 +15,7 @@ Choisis la fenêtre du jeu et place BlocPilot à côté de la grille. Garde le p
 
 **F8** arrête le jeu automatique, la capture et le calcul, même lorsque le jeu est actif. Le bouton **Arrêter** fait de même. Un arrêt pendant un glissement relâche le bouton de la souris à sa position actuelle. Pour revenir au conseil seul, décoche **Jeu automatique**. Après une pause, sélectionne à nouveau le jeu pour reprendre.
 
-Le bot compare la position visible à celle du calcul juste avant le clic. Il prend une case pleine de la forme et estime la hauteur au-dessus du curseur à 3,4 cases d’après la vidéo fournie. Il vérifie visuellement l’alignement et corrige le mouvement si nécessaire. Si l’alignement reste incertain, il tente un retour au bac.
+Le bot compare la position visible à celle du calcul juste avant le clic. Il prend une case pleine de la forme. Au premier essai, il utilise une hauteur de 3,4 cases pour **block decor 1**. Dans **block travel**, il mesure le décalage en maintenant la pièce au-dessus de la grille. Pour **block decor 3**, la grille en bois de 10 × 10, il part de 2,8 cases et recherche la silhouette agrandie observée dans la vidéo. Il vérifie visuellement l’alignement et corrige le mouvement si nécessaire. Si l’alignement reste incertain, il tente un retour au bac.
 
 Une image floue, un effacement en cours ou une différence entre la capture et la fenêtre avant le clic suspend les gestes. **Jeu automatique** reste coché. Si la vidéo reste stable mais que le contrôle Windows échoue, le panneau conserve le coup et indique la raison. Le bot vérifie à nouveau l’écran après 0,8 s, puis 1,6 s et ensuite toutes les 2,4 s. Il ne clique que si la grille et les trois emplacements correspondent au calcul. En cas de désaccord persistant, place BlocPilot à côté du jeu, dégage le bac et agrandis la fenêtre du jeu. Si la vidéo change, le bot attend trois lectures stables avant de recalculer. Après une pose, il exige trois lectures consécutives du plateau attendu avec les mêmes pièces restantes ou le même nouveau trio. Après cinq secondes, un message signale l’attente. Le bot ne répète jamais une pose dont il ignore le résultat.
 
@@ -23,7 +23,17 @@ Si le jeu a refusé la pose ou que la grille diffère durablement du résultat p
 
 La fenêtre choisie doit accepter la souris et les glissements Windows. Une recopie de téléphone en lecture seule permet le conseil. Une variante graphique ou une animation peut entraîner une erreur de placement. La saisie automatique est réservée au direct sous Windows x64. Les exemples et les images importées servent à l’analyse.
 
-La case **Toujours au premier plan** maintient le panneau visible pendant que tu joues. **Mémoriser ce tirage** ajoute un tirage complet à l’historique local de cette application. Confirme seulement des tirages réels. En mode automatique, le bot mémorise localement le trio et la position de départ une fois la première pose vérifiée. Il conserve au maximum 500 entrées et exclut les simulations et les tirages incomplets. L’historique de la version navigateur est indépendant. La version navigateur ci-dessous permet aussi de corriger les cases manuellement et de comparer les variantes.
+La case **Toujours au premier plan** maintient le panneau visible pendant que tu joues.
+
+### Mémoire de chaque décor
+
+Choisis **block decor 1**, **block travel** ou **block decor 3** en bas du panneau avant d’activer le jeu automatique. Chaque décor a son propre historique, ses probabilités de tirage et ses réglages de souris. Le compteur affiche les tirages mémorisés et le niveau de vitesse du décor sélectionné.
+
+En direct, BlocPilot enregistre automatiquement les trios stables, les positions de départ et d’arrivée et les placements confirmés. En mode conseil, il peut retrouver un geste manuel quand une seule pose explique la transition. Il distingue les trios terminés et les blocages prouvés par la recherche. Si le jeu affiche une victoire ou une défaite, utilise **Fin de partie**, puis **Gagnée** ou **Perdue**. L’historique reste sur le PC dans `%APPDATA%\BlocPilot\parties.sqlite` entre les lancements. Les captures d’écran restent en mémoire vive.
+
+Le moteur consulte jusqu’à 500 tirages récents du décor pour anticiper les pièces. Il tient compte des formes fréquentes dès les premiers tirages. À partir de huit résultats pour des grilles comparables, il ajuste aussi son évaluation selon les trios réussis ou bloqués. Les fins de partie signalées ont un poids plus faible. Les anciens tirages du bureau dont le décor est identifiable sont importés une seule fois. L’ancien historique 8 × 8 sans indication de décor reste dans son stockage d’origine.
+
+Après plusieurs poses confirmées d’une même forme dans le même emplacement, l’application réutilise le décalage mesuré. Les déplacements accélèrent par paliers après des poses précises. Une correction importante ou un geste manqué ralentit ce réglage. Le bot prépare la recherche suivante pendant le glissement et la réutilise quand la capture confirme le résultat prévu. Les plans déjà calculés pour une grille et un bac identiques peuvent aussi être réutilisés après redémarrage. Cette mémoire de calcul se renouvelle à mesure que le décor est observé.
 
 Pour reconstruire le ZIP portable, utilise Python 3.11 ou supérieur et la commande `python3 desktop/package_windows.py`. La version Windows embarque le module natif Koffi 3.5.1 sous licence MIT pour les appels à Windows. Les détails figurent dans `desktop/vendor`. Le test de bureau utilise Playwright et une session graphique. Définis la variable ELECTRON avec le chemin de l’exécutable Electron puis lance `node tests/desktop.cjs`.
 
@@ -50,8 +60,8 @@ Sur la capture 9 × 9 fournie, la barre horizontale de cinq cases reste bloquée
 ## Hypothèses et limites
 
 - Le simulateur considère les cases avec gemmes comme occupées. Il suppose que les lignes et colonnes pleines disparaissent simultanément, sans gravité, sans effacement de région et sans autre effet. Les objectifs de niveau, la valeur des gemmes, les points, le coût des bonus et les séries ne sont pas déductibles d’une seule capture. Les poids stratégiques ne représentent pas des points du jeu.
-- La reconnaissance utilise en priorité le décor bleu de la capture fournie. Si le cadre ou le bac ne sont pas reconnus, elle essaie de mesurer leurs couleurs sur l’image. Ce mode suppose un cadre uni, des cases vides plates, des pièces en relief et la même disposition du bac. Les essais sur d’autres couleurs utilisent des variantes simulées. Elle estime le pas entre les cases pour des grilles de 6 à 10. Seule la grille de 9 a été vérifiée sur une image réelle. Une autre présentation, une animation, la compression, une grille masquée ou un fond différent peuvent empêcher ou fausser la lecture. Une pièce très sombre peut être confondue avec un emplacement vide. Vérifie le résultat avant de jouer.
-- Le direct échantillonne environ trois images par seconde. Il attend trois lectures stables et contrôle les transitions. Les onglets en arrière-plan peuvent être ralentis. Après plusieurs coups rapides, vérifie la position proposée. Le bouton de confirmation ne modifie rien dans le jeu.
+- La reconnaissance utilise en priorité le décor bleu de la capture fournie. Si le cadre ou le bac ne sont pas reconnus, elle essaie de mesurer leurs couleurs sur l’image. Ce mode suppose un cadre uni, des cases vides plates, des pièces en relief et la même disposition du bac. Les essais sur d’autres couleurs utilisent des variantes simulées. Elle estime le pas entre les cases pour des grilles de 6 à 10. La grille de 9 a été vérifiée sur la capture du décor initial. Le bureau propose aussi les profils dédiés Block Travel en 8 × 8 et bois en 10 × 10. Une autre présentation, une animation, la compression, une grille masquée ou un fond différent peuvent empêcher ou fausser la lecture. Une pièce très sombre peut être confondue avec un emplacement vide. Vérifie le résultat avant de jouer.
+- Le direct échantillonne environ trois images par seconde dans le navigateur et jusqu’à six à sept sur le bureau. Il attend trois lectures stables et contrôle les transitions. Les onglets en arrière-plan peuvent être ralentis. Après plusieurs coups rapides, vérifie la position proposée. Le bouton de confirmation ne modifie rien dans le jeu.
 - Les images restent en mémoire dans le navigateur. L’exemple fait partie du fichier. Seuls les tirages que tu confirmes, les positions associées et les résultats que tu renseignes sont conservés localement, dans la limite de 500 entrées. Le stockage des fichiers locaux dépend du navigateur. Les modes privés ou un déplacement du fichier peuvent limiter sa persistance.
 
 ## Stratégie et apprentissage
@@ -92,18 +102,23 @@ Chaque partie s’arrête au blocage ou après 36 tirages complets. Le test appl
 
 Avec la graine 23001, le profil retenu a posé **1 972 tirages complets contre 1 703** sur ces 80 parties, soit 15,8 % de plus. Il a fait mieux 46 fois, moins bien 24 fois et égalité 10 fois. Il a atteint la limite de 36 tirages dans 31 parties contre 16. Ces résultats mesurent la survie en simulation et ne garantissent pas une hausse du score dans le jeu. Le [rapport détaillé](benchmarks/2.3.0.json) donne pour chaque partie le résultat de la version 2.2 puis celui de la version 2.3.
 
+### Vérification du moteur 2.5
+
+Sur 16 parties synthétiques 9 × 9 avec les mêmes tirages et un plafond de 24 trios par partie (graine 241025), la recherche complète a posé 374 trios, contre 331 avec la version précédente. Ces parties utilisent le catalogue de test et ne mesurent pas le score sur le jeu Windows. La vidéo du décor en bois sert à vérifier sept poses, deux renouvellements du bac et quatre largeurs d’image.
+
 ## Développement
 
 - `src/rules.js` contient les masques de lignes et le simulateur. `model.js`, `strategy.js` et `worker.js` assurent l’estimation et la recherche.
 - `src/capture.js` gère les sources. `vision.js` localise le cadre, lit les cases et reconstruit les pièces.
 - `src/advice.js`, `app.js`, `editor.js`, `index.html` et `style.css` forment l’interface.
-- `build.py` assemble le fichier autonome avec la bibliothèque standard de Python 3. Lancer les commandes à la racine du dépôt. Les tests utilisent Node 22 ou plus récent, Python avec Pillow pour les images, Playwright pour Node et Chromium pour le navigateur. Définir la variable CHROMIUM si le navigateur est installé ailleurs que dans /usr/bin/chromium.
+- `build.py` assemble le fichier autonome avec la bibliothèque standard de Python 3. Lancer les commandes à la racine du dépôt. Les tests utilisent Node 24, Python avec Pillow pour les images, Playwright pour Node et Chromium pour le navigateur. Définir la variable CHROMIUM si le navigateur est installé ailleurs que dans /usr/bin/chromium.
 
 ```sh
 python3 build.py
 node tests/run.cjs
-node --test tests/automatic.cjs tests/training.cjs
+node --test tests/automatic.cjs tests/training.cjs tests/memory.cjs
 node tests/video.cjs
+node tests/wood-video.cjs
 node tests/ui.cjs
 node tests/stream.cjs
 ```
