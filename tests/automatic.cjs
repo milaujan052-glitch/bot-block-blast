@@ -279,3 +279,37 @@ test('Le décor en bois vérifie la prise et corrige son décalage après appren
     assert.ok(Math.abs(released.y-lift-shape.center.y)<shape.step*.25)
   }
 })
+
+test('Bois · reprise après une pose décalée, puis deuxième et troisième gestes',async()=>{
+  let timer,confirmed,slowed=0,stalled=0,calls=0
+  const clock={setTimeout(fn){timer=fn},clearTimeout(){timer=null}}
+  const api={enable:async()=>null,disable(){},play:async()=>{calls++;return {motion:{dx:0,dy:2.8}}}}
+  const auto=createAutomation(api,()=>{},clock,undefined,{
+    confirm:(_,move,after,motion)=>{confirmed={move,after,motion}},
+    slow:()=>slowed++,stalled:()=>stalled++
+  })
+  const start={decor:'third',b:Array(10).fill(0),hand:['11/11','01/01/11','111/111/111'],doubts:[]}
+  function place(frame,i,x,y){
+    const s=frame.hand[i]
+    const p=Rules.placements(10,s).find(p=>p.x===x && p.y===y)
+    const move={i,s,x,y,...Rules.play(frame.b,p)}
+    return {move,after:{...frame,b:move.b,hand:frame.hand.with(i,null)}}
+  }
+  await auto.enable()
+  timer()
+  await auto.play(start,place(start,0,7,3).move)
+  const shifted=place(start,0,6,3)
+  for(let n=0;n<8;n++)assert.equal(auto.consume({...shifted.after,b:start.b}),true)
+  for(let n=0;n<5;n++)assert.equal(auto.consume(shifted.after),true)
+  assert.equal(auto.consume(shifted.after),false)
+  assert.equal(confirmed.move.x,6)
+  assert.equal(confirmed.motion,null)
+  assert.equal(slowed,1)
+  const second=place(shifted.after,1,8,3)
+  await auto.play(shifted.after,second.move)
+  timer()
+  assert.equal(stalled,1)
+  for(let n=0;n<3;n++)assert.equal(auto.consume(second.after),n<2)
+  await auto.play(second.after,place(second.after,2,7,0).move)
+  assert.equal(calls,3)
+})

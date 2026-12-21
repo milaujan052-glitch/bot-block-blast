@@ -1,5 +1,6 @@
 // One gesture at a time. Never repeat a gesture while waiting for its result.
 function createAutomation(api, report, clock = globalThis, onVerified = () => {}, learning = {}) {
+  const rules = typeof Rules !== 'undefined' ? Rules : require('../src/rules.js')
   let phase = 'off'
   let session = 0
   let failures = 0, lastPosition
@@ -80,6 +81,7 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
     report(true, 'Vérification · F8 pour arrêter')
     timer = clock.setTimeout(() => {
       learning.slow?.(move)
+      if(position.decor==='third')learning.stalled?.()
       report(true, 'Pose à vérifier · J’attends le résultat sans cliquer · F8 pour arrêter')
     }, 5000)
   }
@@ -87,14 +89,24 @@ function createAutomation(api, report, clock = globalThis, onVerified = () => {}
   function consume(frame) {
     if (phase === 'dragging') return 'busy'
     if (phase !== 'checking') return false
-    const valid = frame && !frame.doubts.length && frame.b.join() === expected.b.join()
+    const valid = frame && !frame.doubts.length && frame.decor===expected.position.decor
     const sameTray = valid && (expected.hand.some(Boolean)
       ? frame.hand.join() === expected.hand.join()
       : frame.hand.length === 3 && frame.hand.every(Boolean))
-    const key = sameTray ? frame.hand.join() : null
+    const key = sameTray ? JSON.stringify([frame.b,frame.hand]) : null
     matches = key ? (key === tray ? matches + 1 : 1) : 0
     tray = key
     if (matches < 3) return true
+    // A neighbouring snap consumes the correct slot but changes the board.
+    // Accept only a unique legal placement after a longer stable interval.
+    if(frame.b.join()!==expected.b.join()){
+      if(expected.position.decor!=='third' || matches<6)return true
+      const actual=rules.observedMove(expected.position,frame)
+      if(!actual || actual.i!==expected.move.i)return true
+      learning.slow?.(expected.move)
+      expected.move=actual
+      expected.motion=null
+    }
     clock.clearTimeout(timer)
     phase = 'ready'
     report(true, 'Pose confirmée · F8 pour arrêter')

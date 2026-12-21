@@ -64,16 +64,27 @@ let repeats = 0
 let imported = null
 let generation = 0
 const automation = createAutomation(desktop, (active, message) => {
+  if(!active)el('resync').hidden=true
   el('auto').checked = active
   el('autoState').textContent = message
 }, globalThis, undefined, {
   tuning: move=>({streak:experience.streak,offset:experience.calibration[move.s+'@'+move.i]}),
   slow: move=>memory('slow',null,move),
+  stalled: ()=>{el('resync').hidden=false},
   confirm: (before,move,after,motion)=>{
+    el('resync').hidden=true
     observe(after,move,motion)
     verifiedFrame=after
   }
 })
+el('resync').onclick=()=>{
+  automation.off()
+  cancelPrediction()
+  verifiedFrame=previous=lastFrame=null
+  stableKey=''
+  clearAdvice('Relecture de la grille…')
+  automation.enable()
+}
 el('automatic').hidden = !desktop.windowsInput
 el('auto').onchange = () => {
   if (el('auto').checked) {
@@ -237,7 +248,10 @@ function accept(frame) {
   if (state === 'busy') return
   lastFrame = frame
   if (state) {
-    if (stableKey) clearAdvice('Vérification de la pose…')
+    const detail=frame.doubts.length ? 'Lecture incertaine · '+frame.doubts.join(', ') :
+      'En attente de la grille et des pièces restantes.'
+    if (stableKey) clearAdvice('Vérification de la pose…',detail)
+    else el('detail').textContent=detail
     stableKey = ''
     paint(frame)
     return
